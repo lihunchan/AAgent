@@ -1,0 +1,12 @@
+{
+  "title": "需求卡",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["goal", "acceptance", "not_doing", "constraints"],
+  "properties": {
+    "goal": {"type": "string", "description": "要做成什么，写给不看代码的人"},
+    "acceptance": {"type": "array", "items": {"type": "string"}, "description": "验收标准，每条都能判断是否达到"},
+    "not_doing": {"type": "array", "items": {"type": "string"}, "description": "这次明确不做的事"},
+    "constraints": {"type": "array", "items": {"type": "string"}, "description": "必须遵守的限制"}
+  }
+}

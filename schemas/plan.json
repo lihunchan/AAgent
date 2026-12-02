@@ -1,0 +1,47 @@
+{
+  "title": "方案卡",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["goal", "not_doing", "assumptions", "steps", "validation", "risks", "merged"],
+  "properties": {
+    "goal": {"type": "string"},
+    "not_doing": {"type": "array", "items": {"type": "string"}, "description": "这次不做什么。不能为空：想不出来说明还没想清楚边界"},
+    "assumptions": {"type": "array", "items": {"type": "string"}},
+    "steps": {
+      "type": "array",
+      "description": "谁做什么、以什么方式",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["who", "mode", "what"],
+        "properties": {
+          "who": {"type": "string", "description": "职位名"},
+          "mode": {"type": "string", "description": "自己做、执行、独立出方案、顾问、审查、核查"},
+          "what": {"type": "string"}
+        }
+      }
+    },
+    "validation": {"type": "string", "description": "怎么用最小的代价验证方向对不对"},
+    "risks": {"type": "array", "items": {"type": "string"}},
+    "merged": {
+      "type": "object",
+      "description": "如果请了别的职位独立出方案，写合并结果；没请就全部留空数组",
+      "additionalProperties": false,
+      "required": ["agreed", "adopted", "rejected", "undecided"],
+      "properties": {
+        "agreed": {"type": "array", "items": {"type": "string"}, "description": "两份一致的"},
+        "adopted": {"type": "array", "items": {"type": "string"}, "description": "采纳了对方的"},
+        "rejected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "why"],
+            "properties": {"item": {"type": "string"}, "why": {"type": "string"}}
+          }
+        },
+        "undecided": {"type": "array", "items": {"type": "string"}, "description": "两边都有道理、定不下来的，原样摆给用户"}
+      }
+    }
+  }
+}

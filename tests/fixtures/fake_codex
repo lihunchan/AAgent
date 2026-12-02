@@ -1,0 +1,203 @@
+#!/usr/bin/python3
+"""假的 codex，给契约测试用。不联网，不调用任何模型。
+
+- 认识的参数照 codex-cli 0.171 的帮助文本抄；resume 之后不认 -s、-C、--color，和真的一样。
+- 输出是真实的 JSONL 事件（thread.started、item.*、turn.completed / turn.failed）。
+- 最终回答写进 -o 指定的文件。"脑子"借用模拟执行端的默认行为。
+"""
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+VERSION = "codex-cli 0.171.0-fake"
+SHARED = """  -c, --config <key=value>
+  -m, --model <MODEL>
+      --skip-git-repo-check
+      --ephemeral
+      --ignore-user-config
+      --ignore-rules
+      --output-schema <FILE>
+      --json
+  -o, --output-last-message <FILE>
+  -h, --help
+"""
+EXEC_HELP = """Run Codex non-interactively
+
+Usage: codex exec [OPTIONS] [PROMPT]
+       codex exec [OPTIONS] <COMMAND> [ARGS]
+
+Commands:
+  resume  Resume a previous session by id
+
+Options:
+  -s, --sandbox <SANDBOX_MODE>
+  -C, --cd <DIR>
+      --add-dir <DIR>
+      --color <COLOR>
+""" + SHARED
+RESUME_HELP = """Resume a previous session by id or pick the most recent with --last
+
+Usage: codex exec resume [OPTIONS] [SESSION_ID] [PROMPT]
+
+Options:
+      --last
+""" + SHARED
+
+EXEC_VALUED = {"-s": "sandbox", "--sandbox": "sandbox", "-C": "cd", "--cd": "cd", "--color": "color",
+               "--add-dir": "add_dir"}
+SHARED_VALUED = {"-c": "config", "--config": "config", "-m": "model", "--model": "model",
+                 "--output-schema": "schema", "-o": "last", "--output-last-message": "last"}
+SHARED_FLAGS = {"--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral"}
+
+
+def die(text):
+    sys.stderr.write("error: %s\n" % text)
+    sys.exit(2)
+
+
+def parse_exec(argv):
+    opts = {"config": [], "positional": [], "resume": False}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "resume" and not opts["resume"] and not opts["positional"]:
+            opts["resume"] = True
+            i += 1
+        elif arg in EXEC_VALUED:
+            if opts["resume"]:
+                die("unexpected argument '%s' found" % arg)       # 这些必须写在 resume 之前
+            opts[EXEC_VALUED[arg]] = argv[i + 1]
+            i += 2
+        elif arg in SHARED_VALUED:
+            key = SHARED_VALUED[arg]
+            if key == "config":
+                opts["config"].append(argv[i + 1])
+            else:
+                opts[key] = argv[i + 1]
+            i += 2
+        elif arg in SHARED_FLAGS:
+            opts[arg] = True
+            i += 1
+        elif arg.startswith("-") and arg != "-":
+            die("unexpected argument '%s' found" % arg)
+        else:
+            opts["positional"].append(arg)
+            i += 1
+    return opts
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def infer_mode(schema):
+    props = set((schema or {}).get("properties") or {})
+    if "changed_files" in props:
+        return "build"
+    if "cheapest_validation" in props:
+        return "propose"
+    if "verdict" in props:
+        return "review"
+    if "claims" in props:
+        return "verify"
+    return "consult"
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv in (["--version"], ["-V"]):
+        print(VERSION)
+        return 0
+    if argv == ["login", "status"]:
+        marker = Path(__file__).with_name("codex-login.txt")
+        print(marker.read_text(encoding="utf-8").strip() if marker.is_file() else "Logged in using ChatGPT")
+        return 0
+    if argv == ["login"]:
+        print("Starting local login server…")
+        return 0
+    if argv[:1] != ["exec"]:
+        die("unrecognized subcommand")
+    rest = argv[1:]
+    if "--help" in rest or "-h" in rest:
+        print(RESUME_HELP if "resume" in rest else EXEC_HELP)
+        return 0
+    opts = parse_exec(rest)
+    if "--json" not in opts:
+        die("the fake only speaks --json")
+    positional = opts["positional"]
+    if opts["resume"]:
+        if len(positional) != 2 or positional[1] != "-":
+            die("resume needs <SESSION_ID> -")
+        thread = positional[0]
+    else:
+        if positional != ["-"]:
+            die("prompt must come from stdin (-)")
+        thread = str(uuid.uuid4())
+    prompt = sys.stdin.read()
+    record = os.environ.get("FAKE_RECORD")
+    if record:
+        with open(record, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"cli": "codex", "argv": argv, "env": dict(os.environ), "cwd": os.getcwd(),
+                                 "stdin": prompt}, ensure_ascii=False) + "\n")
+    if opts.get("cd"):
+        os.chdir(opts["cd"])
+    schema = None
+    if opts.get("schema"):
+        with open(opts["schema"], "r", encoding="utf-8") as fh:
+            schema = json.load(fh)
+
+    emit({"type": "thread.started", "thread_id": thread})
+    emit({"type": "turn.started"})
+    counter = [0]
+
+    import aagent.adapters.mock_cli as brain
+
+    def item(kind, **fields):
+        counter[0] += 1
+        body = {"id": "item_%d" % counter[0], "type": kind}
+        body.update(fields)
+        return body
+
+    def out(obj):
+        kind = obj.get("t")
+        if kind == "text":
+            emit({"type": "item.completed", "item": item("agent_message", text=obj.get("text", ""))})
+        elif kind == "tool":
+            entry = item("command_execution", command=("%s %s" % (obj.get("name", ""), obj.get("detail", ""))).strip(),
+                         status="in_progress")
+            emit({"type": "item.started", "item": entry})
+            emit({"type": "item.completed", "item": dict(entry, status="completed", exit_code=0)})
+        elif kind == "result":
+            if not obj.get("ok"):
+                emit({"type": "turn.failed", "error": {"message": obj.get("error") or "模拟失败"}})
+                return
+            final = json.dumps(obj.get("structured"), ensure_ascii=False) if schema is not None \
+                else (obj.get("text") or "")
+            if opts.get("last"):
+                with open(opts["last"], "w", encoding="utf-8") as fh:
+                    fh.write(final)
+            emit({"type": "item.completed", "item": item("agent_message", text=final)})
+            emit({"type": "turn.completed", "usage": {"input_tokens": 2400, "cached_input_tokens": 1200,
+                                                      "output_tokens": 480, "reasoning_output_tokens": 100}})
+
+    brain.out = out
+    os.environ["PYTHONPATH"] = str(ROOT)
+    args = SimpleNamespace(kind="dispatch", mode=infer_mode(schema),
+                           access="write" if opts.get("sandbox") == "workspace-write" else "readonly",
+                           role="codex", run="", task="", dispatch="x" + thread[:6], session=thread,
+                           resume=opts["resume"], schema="")
+    ctx = brain.Ctx(args, "", prompt)
+    ctx.delay = 0.0
+    brain.default_behavior(ctx)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,4 @@
+#!/bin/sh
+# A-Agent 命令行入口。固定用系统自带的 Python，不依赖任何第三方包。
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 -m aagent.cli "$@"

@@ -1,0 +1,10 @@
+{
+  "title": "派活单（独立出方案）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["background", "attachments"],
+  "properties": {
+    "background": {"type": "string", "description": "只写事实背景：现状、约束、相关文件在哪。不要写你自己的方案、倾向或结论"},
+    "attachments": {"type": "array", "items": {"type": "string"}, "description": "要附给对方看的文件路径，相对工作树根目录"}
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "title": "顾问意见",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["overall", "changes", "keep", "speculations"],
+  "properties": {
+    "overall": {"type": "string", "description": "总体判断，两三句"},
+    "changes": {
+      "type": "array",
+      "description": "逐处修改建议",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["where", "current", "suggested", "why"],
+        "properties": {
+          "where": {"type": "string", "description": "哪一处"},
+          "current": {"type": "string", "description": "现在是什么样"},
+          "suggested": {"type": "string", "description": "建议改成什么样"},
+          "why": {"type": "string"}
+        }
+      }
+    },
+    "keep": {"type": "array", "items": {"type": "string"}, "description": "已经做得好、不要改的地方"},
+    "speculations": {"type": "array", "items": {"type": "string"}, "description": "你不确定、需要对照实际功能核实的建议"}
+  }
+}

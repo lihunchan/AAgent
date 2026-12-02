@@ -1,0 +1,22 @@
+{
+  "title": "核查结论",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "claims"],
+  "properties": {
+    "summary": {"type": "string"},
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "status", "evidence"],
+        "properties": {
+          "claim": {"type": "string", "description": "被核对的说法，照抄原文"},
+          "status": {"type": "string", "enum": ["true", "false", "unsure"], "description": "true 属实；false 有误；unsure 存疑或查不到"},
+          "evidence": {"type": "string", "description": "依据和出处；查不到就直说"}
+        }
+      }
+    }
+  }
+}

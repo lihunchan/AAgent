@@ -1,0 +1,39 @@
+{
+  "title": "审查意见",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "blockers", "suggestions", "scope_checked"],
+  "properties": {
+    "verdict": {"type": "string", "enum": ["pass", "block"], "description": "pass 可以合并；block 有必须先解决的问题"},
+    "blockers": {
+      "type": "array",
+      "description": "拦上线的问题：会算错钱、丢数据、越权、发错消息、让发布出事故。每条必须写清怎么发生",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "how_it_happens", "where", "fix_hint"],
+        "properties": {
+          "title": {"type": "string"},
+          "how_it_happens": {"type": "string", "description": "具体的触发路径：谁、做了什么、导致什么结果"},
+          "where": {"type": "string", "description": "文件和位置"},
+          "fix_hint": {"type": "string"}
+        }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "description": "其余问题，只是建议，不拦上线",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "where", "note"],
+        "properties": {
+          "title": {"type": "string"},
+          "where": {"type": "string"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "scope_checked": {"type": "string", "description": "你实际看了哪些文件和提交；没看的部分明说"}
+  }
+}

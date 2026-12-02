@@ -1,0 +1,16 @@
+{
+  "title": "派活单（执行）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["goal", "background", "interface", "acceptance", "owned_paths", "also_change", "not_to_do", "attachments"],
+  "properties": {
+    "goal": {"type": "string", "description": "要做成什么"},
+    "background": {"type": "string", "description": "执行者需要知道的事实背景"},
+    "interface": {"type": "string", "description": "已经定死的接口：函数签名、数据结构、文件位置"},
+    "acceptance": {"type": "array", "items": {"type": "string"}, "description": "验收标准，至少一条"},
+    "owned_paths": {"type": "array", "items": {"type": "string"}, "description": "允许改动的路径，支持 ** 通配，至少一条"},
+    "also_change": {"type": "array", "items": {"type": "string"}, "description": "要一起改的同类：文档、测试、配置、并列的入口"},
+    "not_to_do": {"type": "array", "items": {"type": "string"}},
+    "attachments": {"type": "array", "items": {"type": "string"}, "description": "要附给执行者看的文件路径，相对工作树根目录"}
+  }
+}

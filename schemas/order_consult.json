@@ -1,0 +1,12 @@
+{
+  "title": "派活单（顾问）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["draft", "audience", "goal", "attachments"],
+  "properties": {
+    "draft": {"type": "string", "description": "请对方看的草稿原文"},
+    "audience": {"type": "string", "description": "这是给谁用的"},
+    "goal": {"type": "string", "description": "要让人做成什么"},
+    "attachments": {"type": "array", "items": {"type": "string"}}
+  }
+}

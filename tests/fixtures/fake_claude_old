@@ -1,0 +1,32 @@
+#!/usr/bin/python3
+"""一个"旧版本"的假 claude：帮助文本里没有 --restricted。用来测版本不兼容时会不会被拦下。"""
+import sys
+
+HELP = """Usage: claude [options] [command] [prompt]
+
+Options:
+  --add-dir <directories...>
+  --allowedTools, --allowed-tools <tools...>
+  --append-system-prompt <prompt>
+  --effort <level>
+  --json-schema <schema>
+  --model <model>
+  --output-format <format>
+  --permission-mode <mode>
+  --permission-prompts <target>
+  -p, --print
+  -r, --resume [value]
+  --safe-mode
+  --session-id <uuid>
+  --settings <file-or-json>
+  --tools <tools...>
+  --verbose
+"""
+
+if "--version" in sys.argv:
+    print("2.0.99 (Claude Code)")
+elif "--help" in sys.argv:
+    print(HELP)
+else:
+    sys.stderr.write("error: unknown option\n")
+    sys.exit(1)

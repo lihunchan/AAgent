@@ -1,0 +1,11 @@
+{
+  "title": "派活单（核查）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claims", "background", "attachments"],
+  "properties": {
+    "claims": {"type": "array", "items": {"type": "string"}, "description": "待核对的说法，每条一句，至少一条"},
+    "background": {"type": "string"},
+    "attachments": {"type": "array", "items": {"type": "string"}}
+  }
+}

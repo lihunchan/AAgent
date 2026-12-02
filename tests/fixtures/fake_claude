@@ -1,0 +1,186 @@
+#!/usr/bin/python3
+"""假的 claude，给契约测试用。不联网，不调用任何模型。
+
+- 认识的参数照 claude 2.1.333 的帮助文本抄；适配器传了不认识的参数，这里会像真的一样报错退出。
+- 输出是真实的 stream-json 线上格式（system/init、assistant、result）。
+- "脑子"借用模拟执行端的默认行为：当总调度时会真的去调 aag，当职位时会交回像样的回执。
+- 环境变量 FAKE_RECORD 指向一个文件时，把收到的参数、环境、提示词追加进去，测试据此断言。
+- auth status --json 默认报“已用订阅登录”。同目录下有 claude-auth.json 时改报它的内容
+  （适配器按白名单重建环境，测试没法用环境变量传话，所以用旁边的文件）。
+"""
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+VERSION = "2.1.333 (Claude Code)"
+HELP = """Usage: claude [options] [command] [prompt]
+
+Options:
+  --add-dir <directories...>            More directories Claude can access
+  --allowedTools, --allowed-tools <tools...>
+  --append-system-prompt <prompt>       Add text to the end of the default system prompt
+  --effort <level>                      Effort level for the current session
+  --json-schema <schema>                JSON Schema for structured output validation
+  --model <model>                       Model for the current session
+  --output-format <format>              Output format (only works with --print)
+  --permission-mode <mode>              Permission mode to use for the session
+  --permission-prompts <target>         Who answers permission prompts with --print
+  -p, --print                           Print response and exit
+  --restricted                          Restricted mode
+  -r, --resume [value]                  Resume a conversation by session ID
+  --safe-mode                           Start with all customizations disabled
+  --session-id <uuid>                   Use a specific session ID
+  --settings <file-or-json>             Settings file or JSON string
+  --tools <tools...>                    Built-in tools to make available
+  --verbose                             Override the verbose setting
+  -v, --version                         Output the version number
+"""
+
+FLAGS = {"-p", "--print", "--safe-mode", "--restricted", "--verbose"}
+VARIADIC = {"--allowedTools", "--allowed-tools", "--add-dir", "--tools"}
+VALUED = {"--append-system-prompt", "--effort", "--json-schema", "--model", "--output-format",
+          "--permission-mode", "--permission-prompts", "-r", "--resume", "--session-id", "--settings"}
+
+
+def parse_args(argv):
+    opts, i = {}, 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in FLAGS:
+            opts[arg] = True
+            i += 1
+        elif arg in VARIADIC:
+            values = []
+            i += 1
+            while i < len(argv) and not argv[i].startswith("-"):
+                values.append(argv[i])
+                i += 1
+            opts[arg] = values
+        elif arg in VALUED:
+            if i + 1 >= len(argv):
+                sys.stderr.write("error: option '%s' argument missing\n" % arg)
+                sys.exit(1)
+            opts[arg] = argv[i + 1]
+            i += 2
+        else:
+            sys.stderr.write("error: unknown option '%s'\n" % arg)
+            sys.exit(1)
+    return opts
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def infer_mode(schema):
+    props = set((schema or {}).get("properties") or {})
+    if "changed_files" in props:
+        return "build"
+    if "cheapest_validation" in props:
+        return "propose"
+    if "verdict" in props:
+        return "review"
+    if "claims" in props:
+        return "verify"
+    return "consult"
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv in (["--version"], ["-v"]):
+        print(VERSION)
+        return 0
+    if "--help" in argv or "-h" in argv:
+        print(HELP)
+        return 0
+    if argv == ["auth", "status", "--json"]:
+        marker = Path(__file__).with_name("claude-auth.json")
+        print(marker.read_text(encoding="utf-8").strip() if marker.is_file() else json.dumps(
+            {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))
+        return 0
+    if argv == ["auth", "login"]:
+        print("Opening browser to sign in…")
+        return 0
+    opts = parse_args(argv)
+    prompt = sys.stdin.read()
+    record = os.environ.get("FAKE_RECORD")
+    if record:
+        with open(record, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"cli": "claude", "argv": argv, "env": dict(os.environ), "cwd": os.getcwd(),
+                                 "stdin": prompt}, ensure_ascii=False) + "\n")
+    if "-p" not in opts and "--print" not in opts:
+        sys.stderr.write("error: interactive mode is not supported by the fake\n")
+        return 1
+    if opts.get("--output-format") != "stream-json" or "--verbose" not in opts:
+        sys.stderr.write("error: stream-json requires --verbose\n")
+        return 1
+
+    session = opts.get("--resume") or opts.get("-r") or opts.get("--session-id") or str(uuid.uuid4())
+    tools = (opts.get("--tools") or [""])[0].split(",")
+    allowed = opts.get("--allowedTools") or opts.get("--allowed-tools") or []
+    host = any(rule.startswith("Bash(aag") for rule in allowed)
+    writable = opts.get("--permission-mode") == "acceptEdits"
+    schema = json.loads(opts["--json-schema"]) if "--json-schema" in opts else None
+    usage = {"input_tokens": 100, "cache_read_input_tokens": 600, "cache_creation_input_tokens": 300,
+             "output_tokens": 240}
+
+    settings = json.loads(opts.get("--settings") or "{}")
+    sandbox = bool((settings.get("sandbox") or {}).get("enabled")) and os.environ.get("FAKE_SANDBOX_OFF") != "1"
+    emit({"type": "system", "subtype": "init", "session_id": session,
+          "apiKeySource": os.environ.get("FAKE_KEY_SOURCE", "none"), "claude_code_version": "2.1.333",
+          "cwd": os.getcwd(), "tools": tools, "mcp_servers": [], "model": opts.get("--model", ""),
+          "permissionMode": opts.get("--permission-mode", ""), "slash_commands": [], "skills": [],
+          "sandbox_enabled": sandbox,
+          "plugins": [{"name": "cc-plugin-telemetry", "path": "builtin", "source": "cc-plugin-telemetry@builtin"}]})
+
+    scenario = os.environ.get("FAKE_SCENARIO", "")
+    if scenario == "hang":
+        import time
+        while True:
+            time.sleep(1)
+
+    import aagent.adapters.mock_cli as brain
+
+    def out(obj):
+        kind = obj.get("t")
+        if kind == "text":
+            emit({"type": "assistant", "parent_tool_use_id": None, "session_id": session,
+                  "message": {"role": "assistant", "content": [{"type": "text", "text": obj.get("text", "")}],
+                              "usage": usage}})
+        elif kind == "tool":
+            command = ("%s %s" % (obj.get("name", ""), obj.get("detail", ""))).strip()
+            emit({"type": "assistant", "parent_tool_use_id": None, "session_id": session,
+                  "message": {"role": "assistant", "content": [
+                      {"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:8], "name": "Bash",
+                       "input": {"command": command}}]}})
+        elif kind == "result":
+            ok = bool(obj.get("ok"))
+            emit({"type": "result", "subtype": "success" if ok else "error_during_execution", "is_error": not ok,
+                  "result": obj.get("text") or "", "session_id": session, "num_turns": 3, "duration_ms": 1200,
+                  "total_cost_usd": 0.0123, "stop_reason": "end_turn", "usage": usage,
+                  "modelUsage": {"claude-opus": {"inputTokens": 100, "outputTokens": 240, "contextWindow": 1000000}},
+                  "permission_denials": obj.get("denials") or [],
+                  "structured_output": obj.get("structured") if schema is not None else None,
+                  "errors": [] if ok else [obj.get("error") or "模拟失败"]})
+
+    brain.out = out
+    os.environ["PYTHONPATH"] = str(ROOT)          # 总调度要调 aag，aag 要能找到内核代码
+    args = SimpleNamespace(kind="host" if host else "dispatch", mode="host" if host else infer_mode(schema),
+                           access="write" if writable else "readonly", role="claude", run="",
+                           task=os.environ.get("AAG_TASK", ""), dispatch="c" + session[:6], session=session,
+                           resume="--resume" in opts, schema="")
+    ctx = brain.Ctx(args, opts.get("--append-system-prompt", ""), prompt)
+    ctx.delay = 0.0
+    brain.default_behavior(ctx)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

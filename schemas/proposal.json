@@ -1,0 +1,16 @@
+{
+  "title": "独立方案",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "approach", "steps", "not_doing", "assumptions", "risks", "speculations", "cheapest_validation"],
+  "properties": {
+    "summary": {"type": "string", "description": "一段话说清你的方案"},
+    "approach": {"type": "string", "description": "核心做法和为什么这样做"},
+    "steps": {"type": "array", "items": {"type": "string"}, "description": "按顺序的步骤"},
+    "not_doing": {"type": "array", "items": {"type": "string"}, "description": "明确不做的事"},
+    "assumptions": {"type": "array", "items": {"type": "string"}, "description": "你做了哪些假设"},
+    "risks": {"type": "array", "items": {"type": "string"}},
+    "speculations": {"type": "array", "items": {"type": "string"}, "description": "没有依据、只是推测的判断，逐条列出"},
+    "cheapest_validation": {"type": "string", "description": "用最小代价验证方向对不对的办法"}
+  }
+}

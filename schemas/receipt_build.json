@@ -1,0 +1,29 @@
+{
+  "title": "执行回执",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "changed_files", "tests_run", "verified", "open_questions", "risks", "handoff"],
+  "properties": {
+    "status": {"type": "string", "enum": ["done", "partial", "blocked"], "description": "done 全部完成；partial 只完成一部分；blocked 做不下去"},
+    "summary": {"type": "string", "description": "三句话以内说清做了什么，写给不看代码的人"},
+    "changed_files": {"type": "array", "items": {"type": "string"}, "description": "改动过的文件，路径相对工作树根目录"},
+    "tests_run": {
+      "type": "array",
+      "description": "你实际运行过的检查，没跑就留空数组",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "passed", "note"],
+        "properties": {
+          "command": {"type": "string"},
+          "passed": {"type": "boolean"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "verified": {"type": "array", "items": {"type": "string"}, "description": "你亲自核对过的事，每条一句；没核对的不要写"},
+    "open_questions": {"type": "array", "items": {"type": "string"}, "description": "没解决、需要别人定的问题"},
+    "risks": {"type": "array", "items": {"type": "string"}},
+    "handoff": {"type": "string", "description": "需要移交给谁、为什么；没有就写空字符串"}
+  }
+}
