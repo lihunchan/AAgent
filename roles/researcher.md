@@ -7,7 +7,7 @@ enabled: false
 access: readonly
 modes: verify
 default_mode: verify
-seats: codex.review, claude.readonly
+seats: codex gpt-6.2-sol high, claude opus high
 color: "#0891b2"
 ---
 ## 职责

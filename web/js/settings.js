@@ -1,4 +1,4 @@
-// 设置页：连接（执行端）、席位别名、项目、护栏、用量。
+// 设置页：连接（执行端）、项目、护栏、用量。
 
 import { h, fill, pill, fmtTime, fmtNum, toast, VENDOR_TONE, VENDOR_WORD } from "./dom.js";
 import * as api from "./api.js";
@@ -287,36 +287,6 @@ export function mountSettings(root, app) {
           onclick: () => run(() => api.post(`/api/vendors/${c.vendor}/clear`), `${c.label} 已解除冷却`) }, "解除冷却") : null) : null);
   }
 
-  // ---------------------------------------------------------- 席位
-  function seatsCard() {
-    const rows = Object.entries(st.data.seats).map(([alias, seat]) => {
-      const model = h("input", { class: "input mono", type: "text", value: seat.model || "", spellcheck: "false", "aria-label": `${alias} 的模型` });
-      const effort = h("input", { class: "input", type: "text", value: seat.effort || "", list: "effort-list", spellcheck: "false", "aria-label": `${alias} 的思考档位` });
-      return { alias, seat, model, effort };
-    });
-    const vendorLabel = Object.fromEntries(st.data.vendors.map((v) => [v.vendor, v.label]));
-    return h("div", { class: "card" },
-      h("div", { class: "card-body pad" },
-        h("datalist", { id: "effort-list" }, ["low", "medium", "high", "xhigh"].map((value) => h("option", { value }))),
-        h("table", { class: "table" },
-          h("thead", null, h("tr", null, ["别名", "执行端", "模型", "思考档位"].map((text) => h("th", { text })))),
-          h("tbody", null, rows.map((row) => h("tr", null,
-            h("td", { class: "mono", text: row.alias }), h("td", { text: vendorLabel[row.seat.vendor] || row.seat.vendor }),
-            h("td", null, row.model), h("td", null, row.effort)))))),
-      h("div", { class: "card-foot" },
-        h("button", { class: "btn small", type: "button", onclick: () => {
-          const seats = {};
-          for (const row of rows) {
-            const model = row.model.value.trim();
-            const effort = row.effort.value.trim();
-            if (model !== (row.seat.model || "") || effort !== (row.seat.effort || "")) seats[row.alias] = { model, effort };
-          }
-          if (!Object.keys(seats).length) { toast("没有改动"); return; }
-          run(() => api.put("/api/settings", { seats }), "席位已保存");
-        } }, "保存席位"),
-        h("span", { class: "faint small", text: "职位卡引用的是别名。模型升级只改这里一行，职位不用重配。" })));
-  }
-
   // ---------------------------------------------------------- 项目
   // 项目目录里的 .aagent/project.json 是仓库内容，可能来自别人：只给人看，点了采用才抄进账本。
   function repoNotice(p, repo) {
@@ -414,9 +384,6 @@ export function mountSettings(root, app) {
       h("div", { class: "section-title first", text: "连接" }),
       h("div", { class: "stack" }, (d.connections || []).map(connectionCard)),
       h("div", { class: "small faint note", text: "Claude Code 和 Codex 用各自官方命令行的登录态，A-Agent 不保存、不代理它们的凭据，也不主动查询任何一家的额度；只在撞到限流时被动记下来并冷却。断开后，用到它的职位会换备用席位，没有备用的显示不可用。" }),
-
-      h("div", { class: "section-title", text: "席位别名" }),
-      seatsCard(),
 
       h("div", { class: "section-title", text: "项目" }),
       d.projects.length ? h("div", { class: "stack" }, d.projects.map(projectCard))

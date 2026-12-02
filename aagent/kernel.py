@@ -85,10 +85,6 @@ class Kernel:
                  clock: Callable[[], float] = time.time):
         self.home = ensure_home(Path(home) if home else None)
         self.cfg = load_config(self.home, overrides)
-        if self.cfg.get("demo"):
-            # 演示模式：席位保留名义上的执行端（界面、提交标注、审查覆盖都按它算），实际经由模拟执行端运行
-            for seat in self.cfg["seats"].values():
-                seat["via"] = "mock"
         self.guards = self.cfg["guards"]
         self.store = Store(self.home / "aagent.db", clock)
         self.adapters = make_adapters(self.cfg, self.home)
@@ -351,6 +347,19 @@ class Kernel:
             if over:
                 status.update(over)
         return status
+
+    def model_choices(self, vendor: str) -> List[Dict[str, Any]]:
+        """编辑职位时这一家能选的模型。演示模式不读本机的模型清单。"""
+        adapter = self.adapters.get(vendor)
+        return adapter.models(local=not self.cfg.get("demo")) if adapter is not None else []
+
+    def seat_efforts(self, vendor: str, model: str) -> List[str]:
+        """这个模型认的思考档位；不在模型清单里的，用这一家通用的那几档。"""
+        for item in self.model_choices(vendor):
+            if item["id"] == model:
+                return list(item["efforts"])
+        adapter = self.adapters.get(vendor)
+        return list(adapter.efforts) if adapter is not None else []
 
     def vendor_probe(self, vendor: str, fresh: bool = False, check_binary: bool = False) -> Dict[str, Any]:
         """适配器自己的本地检查（装没装、参数齐不齐、登没登录），不管设置里连没连接。缓存一分钟。"""
@@ -923,20 +932,6 @@ class Kernel:
         for vcfg in (patch.get("vendors") or {}).values() if isinstance(patch.get("vendors"), dict) else ():
             if isinstance(vcfg, dict) and "bin" in vcfg:
                 clean_bin(vcfg["bin"])          # 先把形状不对的挡掉，免得改了一半
-        if isinstance(patch.get("seats"), dict):
-            clean["seats"] = {}
-            for alias, change in patch["seats"].items():
-                current = self.cfg["seats"].get(alias) or {}
-                if current.get("vendor") == "gemini" and isinstance(change, dict) and change.get("model"):
-                    model = str(change["model"])
-                    adapter = self.adapters["gemini"]
-                    if not adapter.has_price(model):
-                        raise Refused(adapter.price_problem(model), 2)
-            for alias, seat in patch["seats"].items():
-                if alias in self.cfg["seats"] and isinstance(seat, dict):
-                    item = {k: str(seat[k]) for k in ("model", "effort") if seat.get(k)}
-                    if item:
-                        clean["seats"][alias] = item
         if isinstance(patch.get("vendors"), dict):
             clean["vendors"] = {}
             for vendor, vcfg in patch["vendors"].items():
@@ -956,9 +951,7 @@ class Kernel:
                 for section, rows in clean.items():
                     for name, changes in rows.items():
                         self.cfg[section][name].update(changes)
-            changed_vendors = set(clean.get("vendors", {}))
-            changed_vendors.update(self.cfg["seats"][alias]["vendor"] for alias in clean.get("seats", {}))
-            for vendor in changed_vendors:
+            for vendor in clean.get("vendors", {}):
                 self.invalidate_status(vendor)
             self._roles_cache.clear()
             with self.store.tx() as tx:
@@ -971,14 +964,21 @@ class Kernel:
             tx.emit("vendor.updated", payload={"vendor": "gemini"})
 
     def save_role(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        text = roles_mod.render_card(data)
+        try:
+            text = roles_mod.render_card(data)
+        except ValueError as exc:
+            raise Refused("职位卡有问题：%s" % exc, 2)
         role = roles_mod.parse_card(text, "自定义")
         problems = role.problems()
+        for seat in role.seats if not problems else ():
+            adapter = self.adapters.get(seat["vendor"])
+            allowed = self.seat_efforts(seat["vendor"], seat["model"])
+            if seat["effort"] and allowed and seat["effort"] not in allowed:
+                problems.append("%s 的思考档位只能是 %s" % (seat["model"], "、".join(allowed)))
+            if seat["vendor"] == "gemini" and adapter is not None and not adapter.has_price(seat["model"]):
+                problems.append(adapter.price_problem(seat["model"]))
         if problems:
             raise Refused("职位卡有问题：" + "；".join(problems), 2)
-        for alias in role.seats:
-            if alias not in self.cfg["seats"]:
-                raise Refused("席位别名 %s 不存在。可用的有：%s" % (alias, "、".join(self.cfg["seats"])), 2)
         path = self.home / "roles" / (role.id + ".md")
         path.write_text(text, encoding="utf-8")
         self._roles_cache.clear()

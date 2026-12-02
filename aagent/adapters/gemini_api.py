@@ -47,6 +47,7 @@ def retry_seconds(headers: Any, body: Any) -> float:
 class GeminiApiAdapter(Adapter):
     vendor = "gemini"
     label = "Gemini API"
+    efforts = THINKING_LEVELS
     in_process = True
     inline_files = True
     resumable = False
@@ -57,9 +58,6 @@ class GeminiApiAdapter(Adapter):
     def status(self) -> Dict[str, Any]:
         if not self.key():
             return {"state": "unconfigured", "version": "", "detail": "还没有填 API key。到设置页填上就能用。"}
-        model = ((self.cfg.get("seats") or {}).get("gemini.creative") or {}).get("model")
-        if model and not self.has_price(model):
-            return {"state": "unconfigured", "version": "", "detail": self.price_problem(model)}
         return {"state": "ok", "version": "Interactions API " + API_REVISION, "detail": "按量计费，请求不留存"}
 
     def endpoint(self) -> str:
@@ -81,6 +79,11 @@ class GeminiApiAdapter(Adapter):
             body["response_format"] = {"type": "text", "mime_type": "application/json",
                                        "schema": schemas.for_vendor(spec.schema, self.vendor)}
         return body
+
+    def models(self, local: bool = True) -> List[Dict[str, Any]]:
+        """只有本地价格表里有价格的型号才能用。"""
+        return [{"id": name, "efforts": list(THINKING_LEVELS)}
+                for name in (self.cfg.get("prices") or {}) if self.has_price(name)]
 
     def has_price(self, model: str) -> bool:
         price = (self.cfg.get("prices") or {}).get(model)

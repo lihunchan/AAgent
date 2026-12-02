@@ -7,7 +7,7 @@ host: true
 access: write
 modes: host
 default_mode: host
-seats: claude.host
+seats: claude opus medium
 color: "#6b7280"
 ---
 ## 职责

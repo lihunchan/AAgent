@@ -473,8 +473,25 @@ class Api:
         roles = self.roles_public()
         for role in roles:
             role["stats"] = stats.get(role["id"], {"total": 0, "ok": 0, "first_pass": 0, "rework": 0, "avg_s": 0})
-        return {"roles": roles, "seats": self.k.cfg["seats"], "modes": MODE_LABEL,
+        return {"roles": roles, "seat_vendors": self.seat_vendors(roles), "modes": MODE_LABEL,
                 "vendor_labels": VENDOR_LABELS}
+
+    def seat_vendors(self, roles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """编辑职位时席位的可选项：每家能选的模型，以及每个模型认的思考档位。
+        职位里已经写着、但不在清单里的模型也列上，免得打开编辑就被换掉。"""
+        out = []
+        for vendor in roles_mod.SEAT_VENDORS:
+            adapter = self.k.adapters.get(vendor)
+            fallback = list(adapter.efforts) if adapter else []
+            models = [dict(m) for m in self.k.model_choices(vendor)]
+            known = set(m["id"] for m in models)
+            for role in roles:
+                for seat in role["seats"]:
+                    if seat["vendor"] == vendor and seat["model"] not in known:
+                        known.add(seat["model"])
+                        models.append({"id": seat["model"], "efforts": fallback})
+            out.append({"vendor": vendor, "label": VENDOR_LABELS[vendor], "efforts": fallback, "models": models})
+        return out
 
     def connection(self, vendor: str) -> Dict[str, Any]:
         """设置页“连接”一栏：开关、本机检查的结果、找到的安装、可改的设置。"""
@@ -498,7 +515,6 @@ class Api:
             "vendor_cfg": {v: {key: cfg.get(key) for key in ("enabled", "bin", "max_parallel", "daily_budget_usd")
                                if key in cfg}
                            for v, cfg in k.cfg["vendors"].items() if v != "mock"},
-            "seats": k.cfg["seats"],
             "gemini_key": bool(load_secrets(k.home).get("gemini_api_key")),
             "projects": [self._project(row, detail=True)
                          for row in k.store.q("SELECT * FROM projects ORDER BY created_at")],

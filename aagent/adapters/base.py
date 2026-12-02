@@ -173,8 +173,14 @@ class Adapter:
     vendor = ""
     label = ""
     in_process = False       # True 表示在服务进程里直接调用（Gemini），不经过包装进程
+    efforts: Tuple[str, ...] = ()   # 职位卡里这一家能写的思考档位（模型清单里没写时用这个）
     inline_files = False     # True 表示接收方没有本地工具，文件内容要放进包裹
     resumable = True         # 能否用会话 ID 续接
+
+    def models(self, local: bool = True) -> List[Dict[str, Any]]:
+        """编辑职位时能选的模型，按推荐顺序：[{"id": 模型名, "efforts": [这个模型认的思考档位]}]。
+        local=False 时不读本机文件（演示模式）。"""
+        return []
 
     def __init__(self, cfg: Dict[str, Any], home: Any):
         self.cfg = cfg

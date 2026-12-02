@@ -6,7 +6,7 @@ order: 2
 access: write
 modes: build
 default_mode: build
-seats: claude.build
+seats: claude opus high
 color: "#db2777"
 ---
 ## 职责

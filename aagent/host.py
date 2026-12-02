@@ -65,8 +65,7 @@ def _why_unavailable(k: Any, role: Any) -> str:
     if role is None:
         return "没有启用的总调度职位"
     parts = []
-    for alias in role.seats:
-        vendor = (k.cfg["seats"].get(alias) or {}).get("vendor", "")
+    for vendor in dict.fromkeys(s["vendor"] for s in role.seats):
         state = k.vendor_state(vendor)
         parts.append("%s：%s" % (state.get("label", vendor), state.get("detail") or state.get("state")))
     return "；".join(parts) + "。你可以直接 @ 其他职位。"

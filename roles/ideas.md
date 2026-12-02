@@ -6,7 +6,7 @@ order: 5
 access: readonly
 modes: propose, consult
 default_mode: propose
-seats: gemini.creative
+seats: gemini gemini-4-neon high
 color: "#d97706"
 ---
 ## 职责

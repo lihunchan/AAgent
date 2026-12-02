@@ -37,6 +37,9 @@ REQUIRED_AUTH_LOGIN = ("auth", "login")
 READ_TOOLS = ["Read", "Grep", "Glob"]
 WRITE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# --model 认的别名，总是指向这一档最新的模型（见 claude --help 里 --model 的说明）。也可以写完整型号。
+# 默认职位都用 opus，放在第一个，新加的席位默认选它。
+MODEL_ALIASES = ("opus", "sonnet", "fable", "haiku")
 
 # 沙箱里的命令不许读的地方（文件工具本来就出不了工作目录）。
 SECRET_PATHS = ["~/.ssh", "~/.aws", "~/.gnupg", "~/.netrc", "~/.kube", "~/.config/gcloud",
@@ -86,6 +89,10 @@ def command_rules(prefixes: List[str]) -> List[str]:
 class ClaudeCodeAdapter(CliAdapter):
     vendor = "claude"
     label = "Claude Code"
+    efforts = EFFORTS
+
+    def models(self, local: bool = True) -> List[Dict[str, Any]]:
+        return [{"id": name, "efforts": list(EFFORTS)} for name in MODEL_ALIASES]
     command = "claude"
     login_hint = "装好 Claude 桌面端或 Claude Code 命令行版，再点“重新检测”"
 

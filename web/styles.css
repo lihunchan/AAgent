@@ -460,6 +460,14 @@ select.input.inline { width: auto; min-width: 180px; padding-right: 26px; }
 .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .input.color { width: 54px; height: 34px; padding: 3px; }
+.seat-list { display: flex; flex-direction: column; gap: 6px; }
+.seat-row { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.5fr) minmax(0, .9fr) auto; gap: 6px; align-items: center; }
+.seat-row > * { min-width: 0; }
+.seat-tools { gap: 0; }
+@media (max-width: 600px) {
+  .seat-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .seat-row > .mono { grid-column: 1 / -1; grid-row: 2; }
+}
 .stack.tight { gap: 6px; }
 
 .inbox-list { display: flex; flex-direction: column; gap: 14px; max-width: 820px; }

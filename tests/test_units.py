@@ -239,12 +239,37 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(seat["vendor"], "claude")
         self.assertIsNone(roles.resolve_seat(backend, self.cfg, vendor_ok=lambda v: False))
 
+    def test_seats_are_written_in_the_card(self):
+        self.assertEqual(roles.parse_seats(" codex gpt-7 high，claude  opus ,"),
+                         [{"vendor": "codex", "model": "gpt-7", "effort": "high", "extra": ""},
+                          {"vendor": "claude", "model": "opus", "effort": "", "extra": ""}])
+        self.assertEqual(roles.format_seats([{"vendor": "codex", "model": "gpt-7", "effort": "high"},
+                                             {"vendor": "claude", "model": "opus", "effort": ""}]),
+                         "codex gpt-7 high, claude opus")
+        with self.assertRaises(ValueError):
+            roles.format_seats([{"vendor": "claude", "model": "", "effort": "high"}])
+        card = "---\nid: tester\nname: 测试员\nmodes: consult\nseats: %s\n---\n"
+        self.assertEqual(roles.parse_card(card % "claude opus high").problems(), [])
+        for seats, why in (("", "至少要有一个席位"), ("claude.build", "不再用 claude.build 这样的别名"), ("claude", "要写模型"),
+                           ("openai gpt-7", "执行端只能是"), ("claude opus high extra", "多了")):
+            problems = "；".join(roles.parse_card(card % seats).problems())
+            self.assertIn(why, problems, seats)
+
+    def test_demo_mode_runs_every_seat_through_the_mock(self):
+        reviewer = self.roles["reviewer"]
+        self.assertEqual([s["vendor"] for s in roles.seats_of(reviewer, self.cfg)], ["codex", "claude", "gemini"])
+        self.assertNotIn("via", roles.resolve_seat(reviewer, self.cfg))
+        demo = dict(self.cfg, demo=True)
+        self.assertEqual({s.get("via") for s in roles.seats_of(reviewer, demo)}, {"mock"})
+        self.assertEqual(roles.resolve_seat(reviewer, demo)["vendor"], "codex", "名义上的执行端不变")
+
     def test_card_round_trip(self):
         data = self.roles["backend"].public()
         data["tagline"] = "改过的职责"
         again = roles.parse_card(roles.render_card(data))
         self.assertEqual(again.tagline, "改过的职责")
-        self.assertEqual(again.seats, ["codex.build", "claude.build"])
+        self.assertEqual(again.public()["seats"], [{"vendor": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+                                                   {"vendor": "claude", "model": "opus", "effort": "high"}])
         self.assertEqual(again.sections["职责"], self.roles["backend"].sections["职责"])
 
     def test_user_card_overrides_default(self):

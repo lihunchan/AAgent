@@ -7,7 +7,7 @@ enabled: false
 access: readonly
 modes: consult
 default_mode: consult
-seats: gemini.creative
+seats: gemini gemini-4-neon high
 color: "#7c3aed"
 ---
 ## 职责

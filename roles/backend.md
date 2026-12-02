@@ -6,7 +6,7 @@ order: 3
 access: write
 modes: build
 default_mode: build
-seats: codex.build, claude.build
+seats: codex gpt-6.2-astra high, claude opus high
 color: "#2563eb"
 ---
 ## 职责

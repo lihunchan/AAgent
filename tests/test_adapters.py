@@ -369,6 +369,34 @@ class CodexTest(TmpCase):
         super().setUp()
         self.adapter = CodexAdapter(self.cfg(codex={"bin": FAKE_CODEX}), self.home)
 
+    def test_model_list_comes_from_codex_cache(self) -> None:
+        self.adapter.search_home = self.tmp / "user"
+        self.assertEqual(self.adapter.models(), [], "没有缓存就没有清单")
+        cache = self.tmp / "user" / ".codex" / "models_cache.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_text(json.dumps({"identity": {"email": "someone@example.com"}, "models": [
+            {"slug": "gpt-new", "visibility": "list",
+             "supported_reasoning_levels": [{"effort": "low"}, {"effort": "ultra"}, {"effort": "BAD LEVEL"}]},
+            {"slug": "internal-only", "visibility": "hide", "supported_reasoning_levels": [{"effort": "low"}]},
+            {"slug": "gpt-plain", "visibility": "list"},
+            {"slug": "bad slug; rm", "visibility": "list"},
+        ]}), encoding="utf-8")
+        self.assertEqual(self.adapter.models(), [
+            {"id": "gpt-new", "efforts": ["low", "ultra"]},
+            {"id": "gpt-plain", "efforts": list(CodexAdapter.efforts)},
+        ])
+        self.assertEqual(self.adapter.models(local=False), [], "演示模式不读本机文件")
+        cache.write_text("{broken", encoding="utf-8")
+        self.assertEqual(self.adapter.models(), [])
+
+    def test_model_lists_for_claude_and_gemini(self) -> None:
+        claude = ClaudeCodeAdapter(self.cfg(), self.home).models()
+        self.assertEqual([m["id"] for m in claude][:2], ["opus", "sonnet"])
+        gemini = GeminiApiAdapter(self.cfg(), self.home)
+        gemini.cfg["prices"]["free-lunch"] = "不是价格"
+        self.assertIn("gemini-4-neon", [m["id"] for m in gemini.models()])
+        self.assertNotIn("free-lunch", [m["id"] for m in gemini.models()], "没有有效价格的型号不能选")
+
     def spec(self, **kw: Any) -> RunSpec:
         base = dict(run_id="r1", kind="dispatch", mode="build", vendor="codex", model="gpt-6.2-astra", effort="high",
                     access="write", cwd=str(self.tmp), prompt="# 派活单\n目标：加接口", system="职位：后端工程师",

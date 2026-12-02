@@ -2,6 +2,10 @@
 
 职位卡是 Markdown，开头几行元数据（key: value），正文按二级标题分段。
 加载顺序：仓库默认卡 → ~/.aagent/roles/ → 项目内 .aagent/roles/，后者覆盖前者。
+
+席位直接写在职位卡里，一个职位可以按优先顺序列几个：
+    seats: codex gpt-6.2-astra high, claude opus high
+每一项是“执行端 模型 思考档位”，档位可以不写（用执行端自己的默认值）。
 """
 import hashlib
 import re
@@ -12,6 +16,38 @@ from .config import REPO_ROOT, VENDOR_LABELS
 from .schemas import MODE_LABEL, MODES
 
 SECTION_KEYS = ("职责", "不负责", "移交", "交回")
+SEAT_VENDORS = ("claude", "codex", "gemini")
+
+
+def parse_seats(text: str) -> List[Dict[str, str]]:
+    """把“codex gpt-6.2-astra high, claude opus”拆成席位列表。"""
+    seats = []
+    for item in re.split(r"[,，]", text or ""):
+        parts = item.split()
+        if not parts:
+            continue
+        seats.append({"vendor": parts[0], "model": parts[1] if len(parts) > 1 else "",
+                      "effort": parts[2] if len(parts) > 2 else "", "extra": " ".join(parts[3:])})
+    return seats
+
+
+def format_seats(seats: Iterable[Any]) -> str:
+    """parse_seats 的反向。字段里带空白或逗号会改变拆分结果，直接拒绝。"""
+    out = []
+    for seat in seats:
+        if isinstance(seat, str):
+            out.append(seat.strip())
+            continue
+        if not isinstance(seat, dict):
+            raise ValueError("每个席位要写执行端、模型和思考档位")
+        fields = [str(seat.get(key) or "").strip() for key in ("vendor", "model", "effort")]
+        if not fields[0] or not fields[1]:
+            raise ValueError("每个席位都要选执行端、写模型")
+        for value in fields:
+            if re.search(r"[\s,，]", value):
+                raise ValueError("席位里的“%s”不能带空格或逗号" % value)
+        out.append(" ".join(v for v in fields if v))
+    return ", ".join(v for v in out if v)
 
 
 class Role:
@@ -25,7 +61,7 @@ class Role:
         self.color = meta.get("color", "#64748b").strip().strip('"').strip("'")
         self.modes = [m.strip() for m in meta.get("modes", "").split(",") if m.strip()]
         self.default_mode = meta.get("default_mode", self.modes[0] if self.modes else "").strip()
-        self.seats = [s.strip() for s in meta.get("seats", "").split(",") if s.strip()]
+        self.seats = parse_seats(meta.get("seats", ""))
         try:
             self.order = int(meta.get("order", "99"))
         except ValueError:
@@ -42,7 +78,16 @@ class Role:
         if self.access not in ("readonly", "write"):
             errors.append("access 只能是 readonly 或 write")
         if not self.seats:
-            errors.append("seats 至少一个席位别名")
+            errors.append("至少要有一个席位")
+        for seat in self.seats:
+            if "." in seat["vendor"] and not seat["model"]:
+                errors.append("席位要写成“执行端 模型 思考档位”，比如 claude opus high，不再用 %s 这样的别名" % seat["vendor"])
+            elif seat["vendor"] not in SEAT_VENDORS:
+                errors.append("席位的执行端只能是 %s，不能是 %s" % ("、".join(SEAT_VENDORS), seat["vendor"]))
+            elif not seat["model"]:
+                errors.append("%s 的席位要写模型" % VENDOR_LABELS[seat["vendor"]])
+            elif seat["extra"]:
+                errors.append("席位按“执行端 模型 思考档位”写，多了“%s”" % seat["extra"])
         valid = set(MODES) | {"host"}
         for mode in self.modes:
             if mode not in valid:
@@ -68,7 +113,8 @@ class Role:
         return {
             "id": self.id, "name": self.name, "tagline": self.tagline, "access": self.access,
             "host": self.host, "enabled": self.enabled, "color": self.color,
-            "modes": self.modes, "default_mode": self.default_mode, "seats": self.seats,
+            "modes": self.modes, "default_mode": self.default_mode,
+            "seats": [{k: seat[k] for k in ("vendor", "model", "effort")} for seat in self.seats],
             "order": self.order, "sections": self.sections, "source": self.source,
         }
 
@@ -110,6 +156,8 @@ def render_card(data: Dict[str, Any]) -> str:
         value = data[key]
         if isinstance(value, bool):
             value = "true" if value else "false"
+        elif key == "seats":
+            value = format_seats(value if isinstance(value, (list, tuple)) else [str(value)])
         elif isinstance(value, (list, tuple)):
             value = ", ".join(str(v) for v in value)
         elif key == "color":
@@ -153,22 +201,29 @@ def host_role(roles: Dict[str, Role]) -> Optional[Role]:
     return None
 
 
+def seats_of(role: Role, cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """职位的席位，按优先顺序。演示模式下保留名义上的执行端（界面、提交标注、审查覆盖都按它算），
+    实际经由模拟执行端运行。"""
+    out = []
+    for seat in role.seats:
+        item: Dict[str, Any] = {k: seat[k] for k in ("vendor", "model", "effort")}
+        if cfg.get("demo"):
+            item["via"] = "mock"
+        out.append(item)
+    return out
+
+
 def resolve_seat(role: Role, cfg: Dict[str, Any], exclude_vendors: Iterable[str] = (),
                  vendor_ok: Optional[Callable[[str], bool]] = None) -> Optional[Dict[str, Any]]:
     """按职位卡里的顺序找第一个可用席位。"""
     excluded = set(exclude_vendors)
-    for alias in role.seats:
-        seat = (cfg.get("seats") or {}).get(alias)
-        if not seat:
-            continue
-        vendor = seat.get("vendor", "")
+    for seat in seats_of(role, cfg):
+        vendor = seat["vendor"]
         if vendor in excluded:
             continue
         if vendor_ok is not None and not vendor_ok(vendor):
             continue
-        out = dict(seat)
-        out["alias"] = alias
-        return out
+        return seat
     return None
 
 

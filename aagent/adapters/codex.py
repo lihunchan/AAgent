@@ -64,8 +64,43 @@ def _missing(help_text: str, flags: Tuple[str, ...]) -> List[str]:
 class CodexAdapter(CliAdapter):
     vendor = "codex"
     label = "Codex"
+    efforts = ("low", "medium", "high", "xhigh")     # 读不到模型清单时的保守取值
+    MODELS_CACHE_MAX = 8 * 1024 * 1024
     command = "codex"
     login_hint = "装好 ChatGPT 桌面端或 Codex 命令行版，再点“重新检测”"
+
+    def models(self, local: bool = True) -> List[Dict[str, Any]]:
+        """Codex 自己缓存的模型清单（~/.codex/models_cache.json，Codex 运行时会自己更新）。
+        只取它在选择器里列出的，每个模型带它支持的思考档位。只读这几个字段，不碰账号信息。"""
+        if not local:
+            return []
+        path = self.search_home / ".codex" / "models_cache.json"
+        try:
+            stat = path.stat()
+            if stat.st_size > self.MODELS_CACHE_MAX:
+                return []
+            key = (stat.st_mtime_ns, stat.st_size)
+            cached = getattr(self, "_models_cache", None)
+            if cached and cached[0] == key:
+                return [dict(m) for m in cached[1]]
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        out = []
+        for item in (data.get("models") if isinstance(data, dict) else None) or []:
+            if not isinstance(item, dict) or item.get("visibility") != "list":
+                continue
+            slug = str(item.get("slug") or "").strip()
+            if not re.match(r"^[A-Za-z0-9][\w.:/@\[\]-]{0,80}$", slug):
+                continue
+            levels = []
+            for level in item.get("supported_reasoning_levels") or []:
+                name = level.get("effort") if isinstance(level, dict) else level
+                if isinstance(name, str) and re.match(r"^[a-z]{1,20}$", name) and name not in levels:
+                    levels.append(name)
+            out.append({"id": slug, "efforts": levels or list(self.efforts)})
+        self._models_cache = (key, out)
+        return [dict(m) for m in out]
 
     # ------------------------------------------------------------ 本地检查
     def locations(self) -> List[Tuple[str, str]]:

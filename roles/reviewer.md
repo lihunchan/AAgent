@@ -6,7 +6,7 @@ order: 4
 access: readonly
 modes: review, verify
 default_mode: review
-seats: codex.review, claude.readonly, gemini.creative
+seats: codex gpt-6.2-sol high, claude opus high, gemini gemini-4-neon high
 color: "#059669"
 ---
 ## 职责

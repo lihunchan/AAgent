@@ -378,18 +378,15 @@ class ApiFlowTest(HttpCase):
         self.send("POST", "/api/vendors/claude/explode", expect=404)
         self.send("POST", "/api/vendors/nobody/disable", expect=400)
 
-        settings = self.send("PUT", "/api/settings", {"seats": {"codex.review": {"model": "gpt-7", "effort": "low"},
-                                                              "made.up": {"model": "x"}},
+        settings = self.send("PUT", "/api/settings", {"seats": {"codex.review": {"model": "gpt-7"}},
                                                     "vendors": {"gemini": {"daily_budget_usd": 5, "max_parallel": 9},
                                                                 "claude": {"bin": "/opt/claude"}}})
-        self.assertEqual(settings["seats"]["codex.review"]["model"], "gpt-7")
-        self.assertEqual(settings["seats"]["codex.review"]["vendor"], "codex")
-        self.assertNotIn("made.up", settings["seats"])
+        self.assertNotIn("seats", settings, "模型和思考档位写在职位里，设置页不再有席位")
         self.assertEqual(settings["vendor_cfg"]["gemini"]["daily_budget_usd"], 5.0)
         self.assertEqual(settings["vendor_cfg"]["gemini"]["max_parallel"], 4)
         self.assertEqual(settings["vendor_cfg"]["claude"]["bin"], "/opt/claude")
         saved = json.loads((self.home / "config.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["seats"]["codex.review"], {"model": "gpt-7", "effort": "low"})
+        self.assertNotIn("seats", saved)
 
     def test_connections_panel(self) -> None:
         conns = {c["vendor"]: c for c in self.get("/api/settings")["connections"]}
@@ -429,20 +426,50 @@ class ApiFlowTest(HttpCase):
     def test_role_card_can_be_saved_and_is_validated(self) -> None:
         card = {"id": "tester", "name": "测试员", "tagline": "专门挑毛病", "order": 60, "host": False,
                 "enabled": True, "access": "readonly", "modes": ["review"], "default_mode": "review",
-                "seats": ["codex.review"], "color": "#0f766e",
+                "seats": [{"vendor": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+                          {"vendor": "claude", "model": "sonnet", "effort": ""}], "color": "#0f766e",
                 "sections": {"职责": "只看测试覆盖", "不负责": "不改代码", "移交": "交给后端工程师", "交回": "发现列表"}}
         self.assertEqual(self.send("PUT", "/api/roles", card)["role"]["name"], "测试员")
         roles = {r["id"]: r for r in self.get("/api/roles")["roles"]}
         self.assertEqual(roles["tester"]["sections"]["职责"], "只看测试覆盖")
         self.assertEqual(roles["tester"]["seat_label"], "gpt-6.2-sol · Codex")
+        self.assertEqual(roles["tester"]["seats"], card["seats"])
+        text = (self.home / "roles" / "tester.md").read_text(encoding="utf-8")
+        self.assertIn("seats: codex gpt-6.2-sol high, claude sonnet\n", text)
+        view = self.get("/api/roles")
+        options = {v["vendor"]: {m["id"]: m["efforts"] for m in v["models"]} for v in view["seat_vendors"]}
+        self.assertEqual(sorted(options), ["claude", "codex", "gemini"])
+        self.assertEqual(list(options["claude"])[:2], ["opus", "sonnet"])
+        self.assertIn("max", options["claude"]["opus"])
+        self.assertIn("gpt-6.2-sol", options["codex"], "职位里已经在用的模型也能选（演示模式不读本机的模型清单）")
+        self.assertIn("gemini-4-neon", options["gemini"])
+
+        # 档位按模型把关：Codex 的模型清单给了哪几档就只能选哪几档
+        codex_models = [{"id": "gpt-new", "efforts": ["low", "ultra"]}]
+        with patch.object(self.k, "model_choices", side_effect=lambda v: codex_models if v == "codex" else []):
+            ok = dict(card, id="tester4", seats=[{"vendor": "codex", "model": "gpt-new", "effort": "ultra"}])
+            self.assertEqual(self.send("PUT", "/api/roles", ok)["role"]["seats"][0]["effort"], "ultra")
+            out = self.send("PUT", "/api/roles", dict(ok, seats=[
+                {"vendor": "codex", "model": "gpt-new", "effort": "high"}]), expect=400)
+            self.assertIn("gpt-new 的思考档位只能是 low、ultra", out["error"])
+            options = {v["vendor"]: v for v in self.get("/api/roles")["seat_vendors"]}
+            self.assertEqual(options["codex"]["models"][0], {"id": "gpt-new", "efforts": ["low", "ultra"]})
 
         bad = dict(card, id="tester2", modes=["review", "build"])
         out = self.send("PUT", "/api/roles", bad, expect=400)
         self.assertIn("只读职位不能有执行方式", out["error"])
         out = self.send("PUT", "/api/roles", dict(card, id="../x"), expect=400)
         self.assertIn("id", out["error"])
-        out = self.send("PUT", "/api/roles", dict(card, id="tester3", seats=["nope.seat"]), expect=400)
-        self.assertIn("nope.seat", out["error"])
+        for seats, why in (([], "至少要有一个席位"),
+                           ([{"vendor": "nope", "model": "x"}], "nope"),
+                           ([{"vendor": "codex", "model": ""}], "写模型"),
+                           ([{"vendor": "codex", "model": "gpt 7"}], "不能带空格"),
+                           ([{"vendor": "codex", "model": "gpt-7,claude"}], "不能带空格或逗号"),
+                           ([{"vendor": "claude", "model": "opus", "effort": "turbo"}], "思考档位"),
+                           ([{"vendor": "gemini", "model": "gemini-free"}], "prices")):
+            out = self.send("PUT", "/api/roles", dict(card, id="tester3", seats=seats), expect=400)
+            self.assertIn(why, out["error"])
+        self.assertFalse((self.home / "roles" / "tester3.md").exists())
         self.assertFalse((self.home / "roles" / "tester2.md").exists())
 
 

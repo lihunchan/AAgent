@@ -83,8 +83,7 @@ def create_dispatch(k: Any, task_id: str, role_ref: str, mode: str, order: Optio
         seat = roles_mod.resolve_seat(role, k.cfg, vendor_ok=k.vendor_ok)
         if seat is None:
             states = []
-            for alias in role.seats:
-                vendor = (k.cfg["seats"].get(alias) or {}).get("vendor", "")
+            for vendor in dict.fromkeys(s["vendor"] for s in role.seats):
                 state = k.vendor_state(vendor)
                 states.append("%s（%s）" % (state.get("label", vendor), state.get("detail") or state.get("state")))
             raise Refused("%s 现在没有可用的席位：%s。" % (role.name, "、".join(states)))
@@ -1051,11 +1050,9 @@ def _start_review(k: Any, task_id: str, head: str) -> None:
             covered = set(loads(d["order_json"], {}).get("covers") or [])
             needed -= covered - {d["vendor"]}
     if reviewer is not None:
-        for alias in reviewer.seats:
-            seat = dict(k.cfg["seats"].get(alias) or {})
-            if not seat or not k.vendor_ok(seat.get("vendor", "")):
+        for seat in roles_mod.seats_of(reviewer, k.cfg):
+            if not k.vendor_ok(seat["vendor"]):
                 continue
-            seat["alias"] = alias
             covers = sorted(v for v in needed if v != seat["vendor"])
             if covers:
                 chosen.append((seat, covers))
@@ -1128,7 +1125,7 @@ def _check_review_round(k: Any, task_id: str) -> None:
     latest: Dict[str, Dict[str, Any]] = {}
     attempts: Dict[str, int] = {}
     for d in ds:
-        key = str(loads(d["seat_json"], {}).get("alias") or d["vendor"])
+        key = d["vendor"]      # 每一轮每家只派一个审查席位
         latest[key] = d
         attempts[key] = attempts.get(key, 0) + 1
     again = [d for key, d in latest.items()

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aagent import dispatcher, machine, worktrees
+from aagent import dispatcher, machine, roles as roles_mod, worktrees
 from aagent.machine import Refused
 from aagent.store import Store
 from tests.helpers import KernelCase, git, wait_until
@@ -127,8 +127,7 @@ class ReviewRecoveryTest(ManualHostCase):
         (Path(task["worktree"]) / "notes.txt").write_text("总调度的改动\n")
         head = dispatcher._commit_host_work(self.k, task, self.k.project_of(task))
         role = self.k.find_role("审查员")
-        alias = next(a for a in role.seats if self.k.cfg["seats"][a]["vendor"] == "codex")
-        seat = dict(self.k.cfg["seats"][alias], alias=alias)
+        seat = next(s for s in roles_mod.seats_of(role, self.k.cfg) if s["vendor"] == "codex")
         with self.k.store.tx() as tx:
             machine.set_task_state(tx, tid, "reviewing", "送审")
             tx.x("UPDATE tasks SET review_stage='legacy', review_round=1 WHERE id=?", (tid,))

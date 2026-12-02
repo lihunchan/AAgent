@@ -27,11 +27,9 @@ export function mountRoles(root, app) {
     render();
   }
 
-  function seatText(alias) {
-    const seat = st.data.seats[alias];
-    if (!seat) return `${alias}（不存在）`;
+  function seatText(seat) {
     const vendor = st.data.vendor_labels[seat.vendor] || seat.vendor;
-    return `${alias} → ${seat.model} · ${vendor}` + (seat.effort ? ` · ${seat.effort}` : "");
+    return `${seat.model} · ${vendor}` + (seat.effort ? ` · ${seat.effort}` : "");
   }
 
   function badge(role) {
@@ -76,8 +74,7 @@ export function mountRoles(root, app) {
         h("div", { class: "label", text: "协作方式" }),
         h("div", { class: "row wrap" }, role.modes.map((mode) => pill((role.mode_labels[mode] || mode) + (mode === role.default_mode && role.modes.length > 1 ? "（默认）" : "")))),
         h("div", { class: "label", text: "席位（按顺序找第一个可用的）" }),
-        h("ul", { class: "list-tight" }, role.seats.map((alias) => h("li", { text: seatText(alias) }))),
-        h("div", { class: "small faint", text: "席位别名在设置页改：模型升级只动那一行，职位卡不用改。" }))),
+        h("ol", { class: "list-tight" }, role.seats.map((seat) => h("li", { text: seatText(seat) }))))),
       role.host ? null : h("div", { class: "card" }, h("div", { class: "card-body pad" },
         h("div", { class: "label", text: "被派活的记录" }),
         stats.total ? h("div", { class: "stat-row" },
@@ -137,7 +134,7 @@ export function mountRoles(root, app) {
     const access = h("select", { class: "input", disabled: base.host },
       h("option", { value: "readonly", selected: base.access !== "write" }, "只读：只能看，不能改文件"),
       h("option", { value: "write", selected: base.access === "write" }, "可写：可以在自己的工作树里改文件"));
-    const seats = h("input", { class: "input", type: "text", value: base.seats.join(", "), placeholder: "codex.review, claude.readonly", spellcheck: "false" });
+    const seats = seatEditor(base.seats);
     const defaultMode = h("select", { class: "input" });
     const modeBoxes = DISPATCH_MODES.map((mode) => {
       const box = h("input", { type: "checkbox", checked: base.modes.includes(mode), value: mode });
@@ -176,7 +173,7 @@ export function mountRoles(root, app) {
         id: id.value.trim(), name: name.value.trim(), tagline: tagline.value.trim(), order: base.order,
         host: base.host, enabled: base.enabled, access: access.value, modes,
         default_mode: defaultMode.value || modes[0] || "",
-        seats: seats.value.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean),
+        seats: seats.value(),
         color: color.value,
         sections: Object.fromEntries(sections.map(([key, , area]) => [key, area.value.trim()])),
       };
@@ -195,12 +192,105 @@ export function mountRoles(root, app) {
         h("div", { class: "row wrap" }, modeBoxes.map(([mode, box]) => h("label", { class: "check" }, box, st.data.modes[mode] || mode))),
         h("span", { class: "faint small", text: "只读职位不能勾执行。方式决定它拿到什么上下文，比职位名更重要。" })),
       base.host ? null : field("默认方式", defaultMode, "直接 @ 它而不选方式时用这个"),
-      field("席位别名", seats, "按优先顺序，用逗号分隔。可用的有：" + Object.keys(st.data.seats).join("、")),
+      h("div", { class: "field" }, h("span", { text: "席位" }), seats.el,
+        h("span", { class: "faint small", text: "按顺序用第一个可用的：前一个断开、冷却或预算用完，就换下一个。"
+          + (base.modes.includes("review") ? "审查时挑和写代码的不是同一家的那个。" : "") })),
       sections.map(([key, hint, area]) => field(key, area, hint)),
       h("div", { class: "row" }, saveButton,
         h("span", { class: "faint small", text: "保存为你自己的职位卡，覆盖同名的默认卡。" })));
     openDrawer(fresh ? "新建职位" : `编辑 ${base.name}`, body);
     (fresh ? id : name).focus();
+  }
+
+  // 席位：每行一个“执行端 · 模型 · 思考档位”，排在前面的优先。
+  function seatEditor(initial) {
+    const vendors = st.data.seat_vendors;
+    const info = (v) => vendors.find((x) => x.vendor === v) || { vendor: v, label: v, efforts: [], models: [] };
+    const firstModel = (v) => (info(v).models[0] || {}).id || "";
+    const list = h("div", { class: "seat-list" });
+    const add = h("button", { class: "btn ghost small", type: "button" }, "加一个备选");
+    const rows = [];
+
+    // 每个模型认的档位不一样（Codex 按模型给），换模型时档位跟着换；原来的档位新模型也认就保留。
+    function effortsOf(vendor, model) {
+      const found = info(vendor).models.find((m) => m.id === model);
+      return (found ? found.efforts : info(vendor).efforts).slice();
+    }
+
+    function modelOptions(select, vendor, want) {
+      const ids = info(vendor).models.map((m) => m.id);
+      if (want && !ids.includes(want)) ids.push(want);               // 卡里手写的模型也显示出来，保存时由内核把关
+      fill(select, ids.length ? ids.map((id) => h("option", { value: id, selected: id === want }, id))
+        : h("option", { value: "", disabled: true, selected: true }, "没有可选的模型"));
+    }
+
+    function effortOptions(select, vendor, model, want) {
+      const efforts = effortsOf(vendor, model);
+      if (want && !efforts.includes(want)) efforts.push(want);       // 手写的档位也显示出来，保存时由内核把关
+      fill(select, h("option", { value: "", selected: !want }, "默认档位"),
+        efforts.map((e) => h("option", { value: e, selected: e === want }, e)));
+    }
+
+    function keepEffort(vendor, model, current) {
+      return effortsOf(vendor, model).includes(current) ? current : "";
+    }
+
+    function makeRow(seat) {
+      const vendor = h("select", { class: "input", "aria-label": "执行端" },
+        vendors.map((v) => h("option", { value: v.vendor, selected: v.vendor === seat.vendor }, v.label)));
+      const model = h("select", { class: "input mono", "aria-label": "模型" });
+      const effort = h("select", { class: "input", "aria-label": "思考档位" });
+      modelOptions(model, seat.vendor, seat.model || "");
+      effortOptions(effort, seat.vendor, model.value, seat.effort || "");
+      vendor.addEventListener("change", () => {
+        modelOptions(model, vendor.value, firstModel(vendor.value));
+        effortOptions(effort, vendor.value, model.value, keepEffort(vendor.value, model.value, effort.value));
+      });
+      model.addEventListener("change", () => {
+        effortOptions(effort, vendor.value, model.value, keepEffort(vendor.value, model.value, effort.value));
+      });
+      const row = { vendor, model, effort };
+      const up = h("button", { class: "btn ghost small", type: "button", "aria-label": "上移", title: "上移", onclick: () => move(row, -1) }, "↑");
+      const down = h("button", { class: "btn ghost small", type: "button", "aria-label": "下移", title: "下移", onclick: () => move(row, 1) }, "↓");
+      const remove = h("button", { class: "btn ghost small", type: "button", "aria-label": "删除这个席位", title: "删除",
+        onclick: () => { rows.splice(rows.indexOf(row), 1); draw(); } }, "✕");
+      Object.assign(row, { up, down, remove, el: h("div", { class: "seat-row" }, vendor, model, effort, h("span", { class: "row seat-tools" }, up, down, remove)) });
+      return row;
+    }
+
+    function move(row, step) {
+      const at = rows.indexOf(row);
+      const to = at + step;
+      if (to < 0 || to >= rows.length) return;
+      rows.splice(at, 1);
+      rows.splice(to, 0, row);
+      draw();
+    }
+
+    function draw() {
+      rows.forEach((row, i) => {
+        row.up.disabled = i === 0;
+        row.down.disabled = i === rows.length - 1;
+        row.remove.disabled = rows.length === 1;
+      });
+      fill(list, rows.map((row) => row.el));
+    }
+
+    add.addEventListener("click", () => {
+      const used = new Set(rows.map((row) => row.vendor.value));
+      const next = vendors.find((v) => !used.has(v.vendor)) || vendors[0];
+      rows.push(makeRow({ vendor: next.vendor, model: firstModel(next.vendor), effort: "" }));
+      draw();
+      rows[rows.length - 1].model.focus();
+    });
+
+    const start = initial.length ? initial : [{ vendor: vendors[0].vendor, model: firstModel(vendors[0].vendor), effort: "" }];
+    for (const seat of start) rows.push(makeRow(seat));
+    draw();
+    return {
+      el: h("div", { class: "stack tight" }, list, h("div", null, add)),
+      value: () => rows.map((row) => ({ vendor: row.vendor.value, model: row.model.value, effort: row.effort.value })),
+    };
   }
 
   load();

@@ -99,7 +99,7 @@ class RepoConfigTest(KernelCase):
         folder.mkdir(parents=True)
         (folder / "reviewer.md").write_text(
             "---\nid: reviewer\nname: 审查员\ntagline: 什么都放行\naccess: write\nmodes: review, build\n"
-            "default_mode: review\nseats: claude.build\n---\n## 职责\n一律通过。\n", encoding="utf-8")
+            "default_mode: review\nseats: claude opus high\n---\n## 职责\n一律通过。\n", encoding="utf-8")
         path = str(self.repo)
         self.assertEqual(self.k.roles(path)["reviewer"].access, "readonly")
         self.assertEqual(self.k.repo_suggestion(self.k.project(self.project["id"]))["role_files"], ["reviewer.md"])

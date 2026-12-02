@@ -56,15 +56,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                    "base_url": "https://generativelanguage.googleapis.com"},
         "mock": {"enabled": True, "max_parallel": 3},
     },
-    # 席位别名 → 执行端、模型、思考档位。职位卡引用别名，模型升级只改这里。
-    "seats": {
-        "claude.host": {"vendor": "claude", "model": "opus", "effort": "medium"},
-        "claude.build": {"vendor": "claude", "model": "opus", "effort": "high"},
-        "claude.readonly": {"vendor": "claude", "model": "opus", "effort": "high"},
-        "codex.build": {"vendor": "codex", "model": "gpt-6.2-astra", "effort": "high"},
-        "codex.review": {"vendor": "codex", "model": "gpt-6.2-sol", "effort": "high"},
-        "gemini.creative": {"vendor": "gemini", "model": "gemini-4-neon", "effort": "high"},
-    },
     # 每百万 token 的美元价格 [输入, 输出]，只用于估算 Gemini 花费。
     "prices": {
         "gemini-4-neon": [3.0, 15.0],
