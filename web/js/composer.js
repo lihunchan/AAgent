@@ -107,7 +107,7 @@ export function createComposer(opts) {
         onmousedown: (event) => { event.preventDefault(); pick(role); },
         onmouseenter: () => { state.selected = index; renderPop(); },
       },
-      avatar(role.name, role.color, true),
+      avatar(role, "small"),
       h("span", { class: "name", text: role.name }),
       role.access === "readonly" ? h("span", { class: "tag", text: "只读" }) : null,
       h("span", { class: "faint small grow", text: role.tagline }),

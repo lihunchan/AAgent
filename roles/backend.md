@@ -8,6 +8,7 @@ modes: build
 default_mode: build
 seats: codex gpt-6.2-astra high, claude opus high
 color: "#2563eb"
+icon: database
 ---
 ## 职责
 写后台、处理数据和复杂计算、给程序提速，也查错修错。照着派活单里定死的接口和验收标准做，做完自己跑一遍相关测试。

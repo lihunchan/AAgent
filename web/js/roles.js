@@ -2,6 +2,7 @@
 
 import { h, clear, fill, pill, avatar, fmtDur, toast, openDrawer } from "./dom.js";
 import * as api from "./api.js";
+import { ROLE_ICONS } from "./icons.js";
 
 const SECTIONS = [
   ["职责", "负责什么"],
@@ -36,7 +37,7 @@ export function mountRoles(root, app) {
     return h("button", { class: "badge-card" + (role.enabled ? "" : " off"), type: "button", role_color: role.color,
       onclick: () => openRole(role), "aria-label": `${role.name}，${role.tagline}` },
     h("span", { class: "lanyard", "aria-hidden": "true" }),
-    h("span", { class: "badge-photo", "aria-hidden": "true", text: role.name.slice(0, 1) }),
+    avatar(role, "photo"),
     h("span", { class: "badge-name" }, role.name, role.host ? h("span", { class: "tag", text: "主持" }) : null),
     h("span", { class: "badge-tagline", text: role.tagline }),
     h("span", { class: "row wrap badge-pills" },
@@ -64,7 +65,7 @@ export function mountRoles(root, app) {
     const stats = role.stats || {};
     const rate = stats.ok ? Math.round((stats.first_pass / stats.ok) * 100) + "%" : "—";
     const body = h("div", { class: "stack" },
-      h("div", { class: "row" }, avatar(role.name, role.color),
+      h("div", { class: "row" }, avatar(role),
         h("div", { class: "grow" }, h("b", { text: role.name }), h("div", { class: "muted small", text: role.tagline })),
         pill(role.access === "write" ? "可写" : "只读", role.access === "write" ? "info" : ""),
         role.enabled ? null : pill("未启用")),
@@ -95,7 +96,7 @@ export function mountRoles(root, app) {
     return Object.assign({
       id: role.id, name: role.name, tagline: role.tagline, order: role.order, host: role.host, enabled: role.enabled,
       access: role.access, modes: role.modes, default_mode: role.default_mode, seats: role.seats, color: role.color,
-      sections: role.sections,
+      icon: role.icon || "", sections: role.sections,
     }, patch || {});
   }
 
@@ -122,7 +123,7 @@ export function mountRoles(root, app) {
     const fresh = !role;
     const base = role || {
       id: "", name: "", tagline: "", order: 50, host: false, enabled: true, access: "readonly",
-      modes: ["consult"], default_mode: "consult", seats: [], color: "#64748b", sections: {},
+      modes: ["consult"], default_mode: "consult", seats: [], color: "#64748b", icon: "", sections: {},
     };
     const field = (text, control, hint) => h("label", { class: "field" }, h("span", { text }), control,
       hint ? h("span", { class: "faint small", text: hint }) : null);
@@ -131,6 +132,9 @@ export function mountRoles(root, app) {
     const name = h("input", { class: "input", type: "text", value: base.name, placeholder: "例如 测试员" });
     const tagline = h("input", { class: "input", type: "text", value: base.tagline, placeholder: "一句话说清它管什么" });
     const color = h("input", { class: "input color", type: "color", value: /^#[0-9a-fA-F]{6}$/.test(base.color) ? base.color : "#64748b" });
+    const icon = iconPicker(base.icon || "", () => name.value, () => color.value);
+    name.addEventListener("input", icon.redraw);
+    color.addEventListener("input", icon.redraw);
     const access = h("select", { class: "input", disabled: base.host },
       h("option", { value: "readonly", selected: base.access !== "write" }, "只读：只能看，不能改文件"),
       h("option", { value: "write", selected: base.access === "write" }, "可写：可以在自己的工作树里改文件"));
@@ -175,6 +179,7 @@ export function mountRoles(root, app) {
         default_mode: defaultMode.value || modes[0] || "",
         seats: seats.value(),
         color: color.value,
+        icon: icon.value(),
         sections: Object.fromEntries(sections.map(([key, , area]) => [key, area.value.trim()])),
       };
       saveButton.disabled = true;
@@ -188,6 +193,8 @@ export function mountRoles(root, app) {
       field("名称", name, "@ 的时候用的就是这个名字"),
       field("一句话职责", tagline),
       h("div", { class: "row" }, field("颜色", color), h("div", { class: "grow" }, field("权限", access))),
+      h("div", { class: "field" }, h("span", { text: "头像" }), icon.el,
+        h("span", { class: "faint small", text: "选“首字”就用名称的第一个字。" })),
       base.host ? null : h("div", { class: "field" }, h("span", { text: "协作方式" }),
         h("div", { class: "row wrap" }, modeBoxes.map(([mode, box]) => h("label", { class: "check" }, box, st.data.modes[mode] || mode))),
         h("span", { class: "faint small", text: "只读职位不能勾执行。方式决定它拿到什么上下文，比职位名更重要。" })),
@@ -200,6 +207,23 @@ export function mountRoles(root, app) {
         h("span", { class: "faint small", text: "保存为你自己的职位卡，覆盖同名的默认卡。" })));
     openDrawer(fresh ? "新建职位" : `编辑 ${base.name}`, body);
     (fresh ? id : name).focus();
+  }
+
+  // 头像：一组单选，每个选项就是头像本身，颜色和首字跟着上面填的走。
+  function iconPicker(initial, nameOf, colorOf) {
+    let current = ROLE_ICONS.some((it) => it.id === initial) ? initial : "";
+    const group = h("div", { class: "icon-picker", role: "radiogroup", "aria-label": "头像" });
+    function redraw() {
+      const choices = [{ id: "", label: "首字" }].concat(ROLE_ICONS);
+      fill(group, choices.map((it) => {
+        const radio = h("input", { type: "radio", name: "role-icon", value: it.id, checked: it.id === current, "aria-label": it.label });
+        radio.addEventListener("change", () => { current = it.id; });
+        return h("label", { class: "icon-choice", title: it.label }, radio,
+          avatar({ name: nameOf() || "?", color: colorOf(), icon: it.id }));
+      }));
+    }
+    redraw();
+    return { el: group, redraw, value: () => current };
   }
 
   // 席位：每行一个“执行端 · 模型 · 思考档位”，排在前面的优先。

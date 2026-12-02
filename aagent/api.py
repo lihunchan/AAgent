@@ -241,14 +241,16 @@ class Api:
             (self.k.now(), arg))
         return {row["dispatch_id"]: max(0.0, float(row["s"] or 0)) for row in rows}
 
-    def _dispatch_summary(self, d: Dict[str, Any], colors: Dict[str, str],
+    def _dispatch_summary(self, d: Dict[str, Any], roles: Dict[str, roles_mod.Role],
                           work: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
         seat = loads(d["seat_json"], {})
+        role = roles.get(d["role_id"])
         receipt = loads(d["receipt_json"], None) if d["receipt_json"] else None
         return {
             "work_s": round((work or {}).get(d["id"], 0.0), 1),
             "id": d["id"], "short": short_id(d["id"]), "role_id": d["role_id"],
-            "role_name": d["role_name"] or d["role_id"], "color": colors.get(d["role_id"], "#64748b"),
+            "role_name": d["role_name"] or d["role_id"], "color": role.color if role else "#64748b",
+            "icon": role.icon if role else "",
             "mode": d["mode"], "mode_label": MODE_LABEL.get(d["mode"], d["mode"]), "origin": d["origin"],
             "state": d["state"], "label": machine.DISPATCH_LABEL.get(d["state"], d["state"]),
             "vendor": d["vendor"], "vendor_label": VENDOR_LABELS.get(d["vendor"], d["vendor"]),
@@ -266,7 +268,6 @@ class Api:
             raise NotFound()
         project = k.project(task["project_id"])
         roles = k.roles(project["path"])
-        colors = {role.id: role.color for role in roles.values()}
         spec = k.store.one("SELECT * FROM specs WHERE task_id=? ORDER BY version DESC LIMIT 1", (task_id,))
         plan = k.store.one("SELECT * FROM plans WHERE task_id=? ORDER BY version DESC LIMIT 1", (task_id,))
         messages = [{
@@ -275,7 +276,7 @@ class Api:
             "created_at": m["created_at"],
         } for m in k.store.q("SELECT * FROM messages WHERE task_id=? ORDER BY id", (task_id,))]
         work = self._work_seconds("task_id", task_id)
-        dispatches = [self._dispatch_summary(d, colors, work) for d in k.store.q(
+        dispatches = [self._dispatch_summary(d, roles, work) for d in k.store.q(
             "SELECT * FROM dispatches WHERE task_id=? ORDER BY seq", (task_id,))]
         decisions = [self._decision(row) for row in k.store.q(
             "SELECT * FROM decisions WHERE task_id=? AND state='open' ORDER BY created_at", (task_id,))]
@@ -333,7 +334,8 @@ class Api:
                 "access": run["access"] if run else "", "since": (run["started_at"] or run["created_at"]) if run else 0,
                 "activity": activity, "seat": seat, "seat_label": roles_mod.seat_label(seat) if seat else "",
                 "name": host_role.name if host_role else "总调度",
-                "color": host_role.color if host_role else "#6b7280", "available": host_ok,
+                "color": host_role.color if host_role else "#6b7280", "icon": host_role.icon if host_role else "",
+                "available": host_ok,
                 "turns": task["host_turns"], "auto_turns": task["auto_turns"],
                 "context": {"used": task["host_context"], "window": task["host_window"]},
                 "pending": k.store.val("SELECT COUNT(*) FROM host_inbox WHERE task_id=? AND state='pending'"
@@ -370,8 +372,7 @@ class Api:
             raise NotFound()
         task = k.store.one("SELECT * FROM tasks WHERE id=?", (d["task_id"],))
         project = k.project(task["project_id"])
-        colors = {role.id: role.color for role in k.roles(project["path"]).values()}
-        out = self._dispatch_summary(d, colors, self._work_seconds("dispatch_id", dispatch_id))
+        out = self._dispatch_summary(d, k.roles(project["path"]), self._work_seconds("dispatch_id", dispatch_id))
         out["order"] = loads(d["order_json"], {})
         out["packet"] = loads(d["packet_json"], {})
         out["receipt"] = loads(d["receipt_json"], None) if d["receipt_json"] else None

@@ -1,6 +1,8 @@
 // DOM 小工具。所有内容都通过 textContent 或文本节点进入页面，不拼 HTML 字符串：
 // 模型输出里即使夹带了标签，也只会被当成文字显示。
 
+import { iconSvg } from "./icons.js";
+
 export function h(tag, props, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props || {})) {
@@ -68,9 +70,12 @@ export function pill(text, tone) {
   return h("span", { class: "pill" + (tone ? " " + tone : ""), text });
 }
 
-export function avatar(name, color, small) {
-  return h("span", { class: "avatar" + (small ? " small" : ""), role_color: color || "#64748b", "aria-hidden": "true" },
-    (name || "?").trim().slice(0, 1));
+// 职位头像。who 带 name、color、icon：职位卡写了 icon 就画图标，没写或认不出就用名称的第一个字。
+// 没给颜色就沿用外层的 --role。size：small（22px）、photo（工牌照片），不给就是常规大小。
+export function avatar(who, size) {
+  const role = who || {};
+  return h("span", { class: "avatar" + (size ? " " + size : ""), role_color: role.color || null, "aria-hidden": "true" },
+    iconSvg(role.icon) || (role.name || "?").trim().slice(0, 1));
 }
 
 export function bullets(items, ordered) {

@@ -291,6 +291,8 @@ class ApiFlowTest(HttpCase):
         view = self.get("/api/tasks/" + task)
         self.assertEqual(view["dispatches"][0]["origin"], "human")
         self.assertEqual(view["dispatches"][0]["vendor"], "gemini")
+        self.assertEqual(view["dispatches"][0]["icon"], "bulb", "派活卡片带职位头像")
+        self.assertEqual(view["host"]["icon"], "hub")
         out = self.send("POST", "/api/tasks/%s/messages" % task, {"text": "@军师 帮我改一下 README", "mode": "build"})
         self.assertEqual(out["route"], "refused")
         self.assertIn("不做", out["message"])
@@ -427,7 +429,7 @@ class ApiFlowTest(HttpCase):
         card = {"id": "tester", "name": "测试员", "tagline": "专门挑毛病", "order": 60, "host": False,
                 "enabled": True, "access": "readonly", "modes": ["review"], "default_mode": "review",
                 "seats": [{"vendor": "codex", "model": "gpt-6.2-sol", "effort": "high"},
-                          {"vendor": "claude", "model": "sonnet", "effort": ""}], "color": "#0f766e",
+                          {"vendor": "claude", "model": "sonnet", "effort": ""}], "color": "#0f766e", "icon": "flask",
                 "sections": {"职责": "只看测试覆盖", "不负责": "不改代码", "移交": "交给后端工程师", "交回": "发现列表"}}
         self.assertEqual(self.send("PUT", "/api/roles", card)["role"]["name"], "测试员")
         roles = {r["id"]: r for r in self.get("/api/roles")["roles"]}
@@ -436,6 +438,8 @@ class ApiFlowTest(HttpCase):
         self.assertEqual(roles["tester"]["seats"], card["seats"])
         text = (self.home / "roles" / "tester.md").read_text(encoding="utf-8")
         self.assertIn("seats: codex gpt-6.2-sol high, claude sonnet\n", text)
+        self.assertIn("icon: flask\n", text)
+        self.assertEqual(roles["tester"]["icon"], "flask")
         view = self.get("/api/roles")
         options = {v["vendor"]: {m["id"]: m["efforts"] for m in v["models"]} for v in view["seat_vendors"]}
         self.assertEqual(sorted(options), ["claude", "codex", "gemini"])

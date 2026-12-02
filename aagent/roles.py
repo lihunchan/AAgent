@@ -59,6 +59,9 @@ class Role:
         self.host = meta.get("host", "false").strip().lower() == "true"
         self.enabled = meta.get("enabled", "true").strip().lower() != "false"
         self.color = meta.get("color", "#64748b").strip().strip('"').strip("'")
+        # 头像图标的名字，界面按名字画（web/js/icons.js）。只是外观：写得不像名字就当没写，界面用名称的第一个字。
+        icon = meta.get("icon", "").strip().strip('"').strip("'")
+        self.icon = icon if re.match(r"^[a-z][a-z0-9-]{0,30}$", icon) else ""
         self.modes = [m.strip() for m in meta.get("modes", "").split(",") if m.strip()]
         self.default_mode = meta.get("default_mode", self.modes[0] if self.modes else "").strip()
         self.seats = parse_seats(meta.get("seats", ""))
@@ -112,7 +115,7 @@ class Role:
     def public(self) -> Dict[str, Any]:
         return {
             "id": self.id, "name": self.name, "tagline": self.tagline, "access": self.access,
-            "host": self.host, "enabled": self.enabled, "color": self.color,
+            "host": self.host, "enabled": self.enabled, "color": self.color, "icon": self.icon,
             "modes": self.modes, "default_mode": self.default_mode,
             "seats": [{k: seat[k] for k in ("vendor", "model", "effort")} for seat in self.seats],
             "order": self.order, "sections": self.sections, "source": self.source,
@@ -148,12 +151,14 @@ def parse_card(text: str, source: str = "") -> Role:
 def render_card(data: Dict[str, Any]) -> str:
     """把界面提交的职位数据写回 Markdown。"""
     meta_keys = ["id", "name", "tagline", "order", "host", "enabled", "access", "modes",
-                 "default_mode", "seats", "color"]
+                 "default_mode", "seats", "color", "icon"]
     lines = ["---"]
     for key in meta_keys:
         if key not in data:
             continue
         value = data[key]
+        if key == "icon" and not str(value or "").strip():
+            continue
         if isinstance(value, bool):
             value = "true" if value else "false"
         elif key == "seats":

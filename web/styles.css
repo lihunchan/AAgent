@@ -160,12 +160,25 @@ code, pre { font-family: var(--mono); font-size: 12.5px; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .hidden { display: none !important; }
 
+/* 职位头像：职位颜色的浅底，上面是线条图标（职位卡没写图标时是名称的第一个字） */
 .avatar {
   width: 30px; height: 30px; border-radius: 10px; flex: none; display: grid; place-items: center;
   font-weight: 650; font-size: 14px; color: var(--role);
   background: color-mix(in srgb, var(--role) 15%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--role) 18%, transparent);
+}
+.avatar svg {
+  width: 62%; height: 62%; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
 }
 .avatar.small { width: 22px; height: 22px; border-radius: 7px; font-size: 11.5px; }
+.avatar.small svg { width: 68%; height: 68%; stroke-width: 2; }
+.avatar.photo { width: 84px; height: 84px; border-radius: 18px; font-size: 34px; }
+.avatar.photo svg { width: 54%; height: 54%; stroke-width: 1.6; }
+@media (prefers-color-scheme: dark) {
+  /* 深色底上职位颜色偏暗，图标提亮一些才看得清 */
+  .avatar { color: color-mix(in srgb, var(--role) 70%, #fff); }
+}
 
 .card {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
@@ -384,10 +397,6 @@ pre.patch .file { color: var(--muted); font-weight: 600; }
   content: ""; position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%);
   width: 24px; height: 9px; border-radius: 3px; background: var(--line-strong);
 }
-.badge-photo {
-  width: 84px; height: 84px; border-radius: 18px; display: grid; place-items: center; font-size: 34px;
-  font-weight: 650; color: var(--role); background: color-mix(in srgb, var(--role) 14%, var(--panel));
-}
 .badge-name { margin-top: 12px; font-weight: 650; font-size: 15px; display: flex; gap: 6px; align-items: center; }
 .badge-tagline { margin: 6px 0 14px; color: var(--muted); font-size: 12.5px; min-height: 38px; }
 .badge-foot {
@@ -395,6 +404,14 @@ pre.patch .file { color: var(--muted); font-weight: 600; }
   border-top: 2px solid var(--role); border-radius: 0 0 16px 16px;
   background: color-mix(in srgb, var(--role) 9%, var(--panel)); color: var(--muted);
 }
+
+.icon-picker { display: flex; flex-wrap: wrap; gap: 8px; }
+.icon-choice { position: relative; display: block; border-radius: 12px; cursor: pointer; }
+.icon-choice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.icon-choice .avatar { width: 36px; height: 36px; border-radius: 11px; font-size: 16px; }
+.icon-choice:hover .avatar { background: color-mix(in srgb, var(--role) 24%, var(--panel)); }
+.icon-choice:has(input:checked) .avatar { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--role); }
+.icon-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 5px; }
 
 /* ---------- 抽屉 ---------- */
 .drawer-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .28); z-index: 30; }
@@ -472,6 +489,8 @@ select.input.inline { width: auto; min-width: 180px; padding-right: 26px; }
 
 .inbox-list { display: flex; flex-direction: column; gap: 14px; max-width: 820px; }
 .inbox-list .empty { margin: 60px auto; }
+/* 没有卡片时取消列宽上限，空状态按整页居中 */
+.inbox-list:has(> .empty) { max-width: none; }
 
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 14px; }
 .form-grid.top { margin: 10px 0 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; }

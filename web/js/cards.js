@@ -203,7 +203,7 @@ export function dispatchCard(d, ctx) {
   const toggle = h("button", { class: "btn ghost small", type: "button" }, entry.open ? "收起" : "展开");
   const card = h("div", { class: "card tinted", role_color: d.color },
     h("div", { class: "card-head" },
-      avatar(d.role_name, d.color),
+      avatar({ name: d.role_name, color: d.color, icon: d.icon }),
       h("div", { class: "grow" },
         h("div", { class: "row wrap" },
           h("span", { class: "title", text: d.role_name }),

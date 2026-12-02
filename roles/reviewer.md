@@ -8,6 +8,7 @@ modes: review, verify
 default_mode: review
 seats: codex gpt-6.2-sol high, claude opus high, gemini gemini-4-neon high
 color: "#059669"
+icon: shield
 ---
 ## 职责
 合并前把关。只拦会出大事的问题：会算错钱、丢数据、越权、发错消息、让发布出事故。其余的分开写成建议。

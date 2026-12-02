@@ -9,6 +9,7 @@ modes: consult
 default_mode: consult
 seats: gemini gemini-4-neon high
 color: "#7c3aed"
+icon: pen
 ---
 ## 职责
 写界面文字、产品文案、更新说明，让不懂技术的人一眼看懂：发生了什么、对我有什么影响、要我做什么。

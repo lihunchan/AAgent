@@ -1,5 +1,6 @@
 """不需要起内核的单元测试：账本、schema、职位、打包器、可写范围。"""
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from tests import helpers  # noqa: F401  （设置 sys.path 和 git 隔离）
 from aagent import packer, roles, schemas, worktrees
-from aagent.config import load_config
+from aagent.config import REPO_ROOT, load_config
 from aagent.store import Store
 
 
@@ -80,8 +81,6 @@ class StoreTest(unittest.TestCase):
 class SchemaTest(unittest.TestCase):
     def test_vendor_schemas_are_strict_and_consistent(self):
         """发给执行端的 schema：每个对象都不许多字段、每个字段都必填、必填项都在字段表里。"""
-        from aagent.config import REPO_ROOT
-
         def walk(node, path, seen):
             if isinstance(node, dict):
                 if node.get("type") == "object":
@@ -271,6 +270,24 @@ class RolesTest(unittest.TestCase):
         self.assertEqual(again.public()["seats"], [{"vendor": "codex", "model": "gpt-6.2-astra", "effort": "high"},
                                                    {"vendor": "claude", "model": "opus", "effort": "high"}])
         self.assertEqual(again.sections["职责"], self.roles["backend"].sections["职责"])
+
+    def test_avatar_icon_is_a_plain_name(self):
+        self.assertEqual(self.roles["backend"].public()["icon"], "database")
+        self.assertEqual(roles.parse_card(roles.render_card(self.roles["backend"].public())).icon, "database")
+        card = "---\nid: tester\nname: 测试员\nmodes: consult\nseats: claude opus\nicon: %s\n---\n"
+        for raw, want in (("flask", "flask"), ('"chart"', "chart"), ("<svg onload=x>", ""), ("Flask", ""), ("", "")):
+            role = roles.parse_card(card % raw)
+            self.assertEqual(role.icon, want, raw)
+            self.assertEqual(role.problems(), [], "头像只是外观，写错了不影响职位加载")
+        self.assertNotIn("icon:", roles.render_card(dict(self.roles["backend"].public(), icon="")))
+
+    def test_every_default_icon_is_drawn_by_the_page(self):
+        text = (REPO_ROOT / "web" / "js" / "icons.js").read_text(encoding="utf-8")
+        drawn = set(re.findall(r'\{ id: "([a-z][a-z0-9-]*)"', text))
+        self.assertGreaterEqual(len(drawn), 16)
+        for role in self.roles.values():
+            self.assertIn(role.icon, drawn, role.id)
+        self.assertEqual(len({role.icon for role in self.roles.values()}), len(self.roles), "默认职位的头像各不相同")
 
     def test_user_card_overrides_default(self):
         data = self.roles["ideas"].public()

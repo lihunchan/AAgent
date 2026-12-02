@@ -9,6 +9,7 @@ modes: verify
 default_mode: verify
 seats: codex gpt-6.2-sol high, claude opus high
 color: "#64748b"
+icon: search
 ---
 ## 职责
 核对事实、数字、日期和出处，把有错或存疑的逐条标出来。

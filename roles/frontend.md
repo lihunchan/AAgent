@@ -8,6 +8,7 @@ modes: build
 default_mode: build
 seats: claude opus high
 color: "#db2777"
+icon: window
 ---
 ## 职责
 做页面的视觉、动效和操作体验，做出好看又好用的界面。同一处改动要顾到并列的同类：其他入口、手机与桌面、深色与浅色。

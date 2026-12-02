@@ -111,9 +111,10 @@ export function mountTask(root, taskId, app) {
   }
 
   // ---------------------------------------------------------- 会话
-  function roleColor(view, name) {
+  // 消息作者对应的职位：名字、颜色、头像。找不到（比如职位已停用）就用灰色和名字的第一个字。
+  function roleLook(view, name) {
     const role = view.roles.find((r) => r.name === name || r.id === name);
-    return role ? role.color : "#64748b";
+    return { name, color: role ? role.color : "#64748b", icon: role ? role.icon : "" };
   }
 
   function sysLine(text, warn) {
@@ -126,14 +127,15 @@ export function mountTask(root, taskId, app) {
       return h("div", { class: "msg human" }, h("div", { class: "bubble", text: m.body }));
     }
     if (m.author_kind === "host") {
-      return h("div", { class: "msg host" }, avatar(m.author, view.host.color),
+      return h("div", { class: "msg host" }, avatar({ name: m.author, color: view.host.color, icon: view.host.icon }),
         h("div", { class: "msg-body" },
           h("div", { class: "msg-name" }, h("b", { text: m.author }), h("span", { class: "faint", text: fmtTime(m.created_at) })),
           md(m.body)));
     }
     if (m.author_kind === "role") {
-      const color = roleColor(view, m.author);
-      return h("div", { class: "msg role" }, avatar(m.author, color),
+      const look = roleLook(view, m.author);
+      const color = look.color;
+      return h("div", { class: "msg role" }, avatar(look),
         h("div", { class: "msg-body" },
           h("div", { class: "msg-name" }, h("b", { text: m.author }), h("span", { class: "faint", text: fmtTime(m.created_at) })),
           meta.receipt
@@ -280,7 +282,7 @@ export function mountTask(root, taskId, app) {
           : h("div", { class: "faint small", text: "总调度还没有写需求卡。" })),
       h("section", null, h("h3", { text: "在途派活" }),
         flights.length
-          ? flights.map((d) => h("div", { class: "flight" }, avatar(d.role_name, d.color, true),
+          ? flights.map((d) => h("div", { class: "flight" }, avatar({ name: d.role_name, color: d.color, icon: d.icon }, "small"),
             h("span", { class: "grow", text: `${d.role_name} · ${d.mode_label}` }), pill(d.label, DISPATCH_TONE[d.state] || "")))
           : h("div", { class: "faint small", text: "没有" })),
       h("section", null, h("h3", { text: "本任务用量" }),
