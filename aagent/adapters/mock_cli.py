@@ -58,7 +58,7 @@ class Ctx:
 
     def aag(self, argv):
         """像真正的总调度那样通过 Bash 调 aag。"""
-        cmd = [PYTHON, "-m", "aagent.cli"] + [str(a) for a in argv]
+        cmd = [PYTHON, "-B", "-m", "aagent.cli"] + [str(a) for a in argv]
         try:
             proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   universal_newlines=True, timeout=150)

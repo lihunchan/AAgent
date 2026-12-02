@@ -5,12 +5,17 @@ import os
 import stat
 import time
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 from unittest.mock import patch
 from typing import Any, Dict, List, Optional, Tuple
 
 from tests.helpers import KernelCase, ROOT, wait_until
 
-from aagent.server import COOKIE, WEB_ROOT, Server
+from aagent.server import COOKIE, WEB_ROOT, Server, ServiceError, desktop_service, open_running
 
 
 class HttpCase(KernelCase):
@@ -502,6 +507,9 @@ class ServeProcessTest(unittest.TestCase):
         wait_until(info_path.exists, 20, "服务写出运行信息")
         info = json.loads(info_path.read_text(encoding="utf-8"))
         self.assertEqual(info["port"], port)
+        with desktop_service(home=str(tmp / "home"), demo=True) as url:
+            self.assertEqual(url, "http://127.0.0.1:%d/pair?code=%s" % (port, info["pair"]))
+        self.assertIsNone(proc.poll(), "退出借用服务的窗口时，命令行服务继续运行")
 
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         conn.request("GET", "/pair?code=" + info["pair"])
@@ -520,6 +528,49 @@ class ServeProcessTest(unittest.TestCase):
         output = proc.stdout.read().decode("utf-8") if proc.stdout else ""
         self.assertIn("/pair?code=", output)
         self.assertIn("演示模式", output)
+
+
+class DesktopServiceTest(unittest.TestCase):
+    def test_occupied_port_stale_file_restart_and_cli_open(self) -> None:
+        import socket
+        with TemporaryDirectory() as tmp, socket.socket() as other:
+            base = Path(tmp)
+            other.bind(("127.0.0.1", 0))
+            other.listen()
+            occupied = other.getsockname()[1]
+            (base / "config.json").write_text(json.dumps({"port": occupied}))
+            info_file = base / "server.json"
+            info_file.write_text(json.dumps({"pid": os.getpid(), "port": occupied, "pair": "stale"}))
+            with patch.dict(os.environ, {"AAG_HOME": tmp}):
+                with desktop_service(demo=True) as url:
+                    self.assertNotEqual(urlsplit(url).port, occupied)
+                    with redirect_stdout(StringIO()) as output:
+                        self.assertEqual(open_running(demo=True, show_only=True), 0)
+                    self.assertEqual(output.getvalue().strip(), url)
+                self.assertFalse(info_file.exists())
+                with desktop_service(demo=True) as second_url:
+                    self.assertNotEqual(url, second_url)
+
+    def test_demo_never_attaches_to_a_live_service_using_real_adapters(self) -> None:
+        with TemporaryDirectory() as tmp:
+            with desktop_service(home=tmp):
+                with self.assertRaisesRegex(ServiceError, "模拟执行端"):
+                    with desktop_service(home=tmp, demo=True):
+                        self.fail("演示窗口不应连接真实服务")
+
+    def test_locked_home_with_stale_metadata_does_not_expose_pair_url(self) -> None:
+        import fcntl
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            stale = '{"pid": 0, "port": 4517, "pair": "old"}'
+            (base / "server.json").write_text(stale)
+            with (base / "server.lock").open("ab") as lock, patch("aagent.server.STARTUP_WAIT_S", 0):
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with self.assertRaisesRegex(ServiceError, "暂时无法连接"):
+                    with desktop_service(home=tmp):
+                        self.fail("不能打开过期配对链接")
+            self.assertEqual((base / "server.json").read_text(), stale)
+            self.assertFalse((base / "aagent.db").exists())
 
 
 if __name__ == "__main__":

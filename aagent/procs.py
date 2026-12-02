@@ -134,7 +134,7 @@ class Supervisor:
             with open(str(run_dir / "wrapper.log"), "ab") as wrapper_log:
                 # 包装进程会自行脱离，这里等到的是它那个立即退出的中间进程
                 code = subprocess.call(
-                    [PYTHON, "-m", "aagent.runner", str(run_dir)],
+                    [PYTHON, "-B", "-m", "aagent.runner", str(run_dir)],
                     cwd=str(REPO_ROOT), env=clean_env({"PYTHONPATH": str(REPO_ROOT)}),
                     stdin=subprocess.DEVNULL, stdout=wrapper_log, stderr=wrapper_log, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as exc:

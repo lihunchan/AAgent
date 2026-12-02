@@ -12,6 +12,7 @@ const shell = document.getElementById("app");
 const sidebar = document.getElementById("sidebar");
 const topbar = document.getElementById("topbar");
 const main = document.getElementById("main");
+const desktop = /\bAAgentDesktop\b/.test(navigator.userAgent);
 
 // 窄窗口下侧栏是抽屉：点顶栏的菜单打开，点遮罩、按 Esc 或换页时收起
 const closeMenu = () => shell.classList.remove("menu-open");
@@ -79,8 +80,9 @@ function showPairing() {
   clear(topbar);
   fill(main, h("div", { class: "empty" },
     h("h2", { text: "需要配对" }),
-    h("p", { text: "这个浏览器还没有和本机的 A-Agent 配对。回到终端，打开启动时打印的链接，或者运行下面的命令。" }),
-    h("p", null, h("code", { text: "bin/aag open" }))));
+    desktop ? h("p", { text: "请退出并重新打开 A-Agent，桌面窗口会自动配对。" })
+      : [h("p", { text: "这个浏览器还没有和本机的 A-Agent 配对。回到终端，打开启动时打印的链接，或者运行下面的命令。" }),
+        h("p", null, h("code", { text: "bin/aag open" }))]));
 }
 
 function showOffline(message) {
@@ -174,9 +176,14 @@ function mountHome(root) {
 
   const pathInput = h("input", { class: "input", type: "text", placeholder: "/Users/你/项目文件夹", "aria-label": "项目文件夹路径", spellcheck: "false" });
   const addButton = h("button", { class: "btn", type: "button" }, "添加");
+  const chooseFolder = desktop ? h("button", { class: "btn", type: "button", onclick: () => {
+    const path = window.prompt("AAgentDesktop.chooseProjectFolder");
+    if (path) { pathInput.value = path; addButton.focus(); }
+  } }, "选择文件夹…") : null;
   const addForm = h("div", { class: "project-add" + (s.projects.length ? " hidden" : "") },
-    h("div", { class: "row" }, pathInput, addButton),
-    h("div", { class: "small faint", text: "填文件夹的完整路径。A-Agent 只在你添加的文件夹和它的工作树里动文件；是 git 仓库的话，每个任务会在仓库外单独开一个工作树。" }));
+    h("div", { class: "row" }, pathInput, chooseFolder, addButton),
+    h("div", { class: "small faint", text: (desktop ? "选择项目文件夹，也可以填写完整路径。" : "填文件夹的完整路径。")
+      + "A-Agent 只在你添加的文件夹和它的工作树里动文件；是 git 仓库的话，每个任务会在仓库外单独开一个工作树。" }));
   const select = h("select", { class: "input inline", "aria-label": "项目" },
     s.projects.map((p) => h("option", { value: p.id, selected: p.id === projectId }, p.name + (p.is_git ? "" : "（未启用 git）"))));
 

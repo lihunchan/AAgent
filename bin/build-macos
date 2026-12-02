@@ -1,0 +1,130 @@
+#!/usr/bin/python3 -IBS
+"""用 macOS 系统工具把调度台打包为可移动的本地应用。"""
+import argparse
+import ctypes
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import List
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from aagent import __version__
+from aagent.adapters.base import clean_env
+
+NAME = "A-Agent"
+BUNDLE_ID = "local.aagent.desktop"
+RESOURCE_PATTERNS = (
+    "bin/aag", "aagent/*.py", "aagent/adapters/*.py",
+    "web/index.html", "web/styles.css", "web/icon.svg", "web/app.webmanifest", "web/js/*.js",
+    "roles/*.md", "prompts/*.md", "schemas/*.json",
+)
+
+
+def run_tool(argv: List[str]) -> None:
+    subprocess.run(argv, env=clean_env(), check=True, stdout=subprocess.DEVNULL)
+
+
+def copy_resources(resources: Path) -> None:
+    for pattern in RESOURCE_PATTERNS:
+        sources = [p for p in ROOT.glob(pattern) if not p.name.startswith(".")]
+        if not sources:
+            raise ValueError("找不到应用资源：" + pattern)
+        for source in sources:
+            if source.resolve() != source or not source.is_file():
+                raise ValueError("应用资源必须是仓库内的普通文件：" + str(source))
+            dest = resources / source.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(str(source), str(dest))
+    (resources / "bin" / "aag").chmod(0o755)
+
+
+def make_icon(work: Path, resources: Path) -> None:
+    iconset = work / "A-Agent.iconset"
+    iconset.mkdir()
+    # 指定矢量图的实际输出尺寸，以免先按 64×64 光栅化再放大。
+    image = ElementTree.parse(str(resources / "web" / "icon.svg"))
+    image.getroot().set("width", "1024")
+    image.getroot().set("height", "1024")
+    ElementTree.register_namespace("", "http://www.w3.org/2000/svg")
+    source = work / "icon.svg"
+    image.write(str(source), encoding="utf-8")
+    full = iconset / "icon_512x512@2x.png"
+    run_tool(["/usr/bin/sips", "-s", "format", "png", str(source), "--out", str(full)])
+    for size in (16, 32, 128, 256, 512):
+        for scale in (1, 2):
+            suffix = "@2x" if scale == 2 else ""
+            icon = iconset / ("icon_%dx%d%s.png" % (size, size, suffix))
+            if icon != full:
+                run_tool(["/usr/bin/sips", "-Z", str(size * scale), str(full), "--out", str(icon)])
+    run_tool(["/usr/bin/iconutil", "-c", "icns", str(iconset), "-o", str(resources / (NAME + ".icns"))])
+
+
+def publish(app: Path, target: Path) -> None:
+    if target.is_symlink():
+        raise ValueError("输出位置是符号链接：" + str(target))
+    if not target.exists():
+        app.rename(target)
+        return
+    with (target / "Contents" / "Info.plist").open("rb") as fp:
+        if plistlib.load(fp).get("CFBundleIdentifier") != BUNDLE_ID:
+            raise ValueError("输出位置已有其他应用：" + str(target))
+    # macOS 原子交换两个目录。任何时候中断构建，都有一份完整的应用留在目标位置。
+    rename_swap = ctypes.CDLL(None, use_errno=True).renamex_np
+    rename_swap.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    rename_swap.restype = ctypes.c_int
+    if rename_swap(os.fsencode(app), os.fsencode(target), 0x00000002) != 0:  # RENAME_SWAP
+        raise OSError(ctypes.get_errno(), "无法替换上次生成的应用", str(target))
+
+
+def build(output: Path) -> Path:
+    output.mkdir(parents=True, exist_ok=True)
+    target = output / (NAME + ".app")
+    with tempfile.TemporaryDirectory(prefix=".aagent-build-", dir=str(output)) as tmp:
+        work = Path(tmp)
+        app = work / target.name
+        contents = app / "Contents"
+        resources = contents / "Resources"
+        run_tool(["/usr/bin/osacompile", "-l", "JavaScript", "-s", "-o", str(app),
+                  str(ROOT / "macos" / "launcher.js")])
+        copy_resources(resources)
+        shutil.copyfile(str(ROOT / "macos" / "main.py"), str(resources / "main.py"))
+        make_icon(work, resources)
+        info = {
+            "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
+            "CFBundleIdentifier": BUNDLE_ID, "CFBundleName": NAME, "CFBundleDisplayName": NAME,
+            "CFBundleExecutable": "applet", "CFBundleIconFile": NAME + ".icns",
+            "CFBundleSignature": "aplt", "OSAAppletStayOpen": True, "OSAAppletShowStartupScreen": False,
+            "CFBundleShortVersionString": __version__, "CFBundleVersion": __version__,
+            "CFBundleDevelopmentRegion": "zh_CN", "LSMinimumSystemVersion": "11.0",
+            "LSApplicationCategoryType": "public.app-category.developer-tools",
+            "NSHighResolutionCapable": True,
+            "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        }
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        run_tool(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(app)])
+        run_tool(["/usr/bin/codesign", "--verify", "--strict", str(app)])
+        publish(app, target)
+    return target
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "dist", help="产物目录（默认 dist）")
+    args = parser.parse_args()
+    if sys.platform != "darwin":
+        parser.exit(1, "请在 macOS 上构建应用。\n")
+    try:
+        print(build(args.output_dir.expanduser().resolve()))
+    except (OSError, ValueError, plistlib.InvalidFileException, subprocess.CalledProcessError) as exc:
+        parser.exit(1, "应用打包失败：%s\n" % exc)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

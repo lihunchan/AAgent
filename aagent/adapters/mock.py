@@ -19,7 +19,7 @@ class MockAdapter(Adapter):
         return {"state": "ok", "version": "mock-1", "detail": "演示与测试用"}
 
     def build(self, spec: RunSpec, run_dir: Path) -> Launch:
-        argv = [PYTHON, "-m", "aagent.adapters.mock_cli",
+        argv = [PYTHON, "-B", "-m", "aagent.adapters.mock_cli",
                 "--kind", spec.kind, "--mode", spec.mode, "--access", spec.access,
                 "--role", spec.role_id, "--run", spec.run_id,
                 "--task", spec.task_id, "--dispatch", spec.dispatch_id]
