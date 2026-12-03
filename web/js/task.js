@@ -379,7 +379,7 @@ export function mountTask(root, taskId, app) {
       clearTimeout(st.timer);
       clearInterval(tick);
       sizeWatch.disconnect();
-      document.title = "A-Agent 调度台";
+      document.title = "A-Agent";
     },
   };
 }

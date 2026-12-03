@@ -154,13 +154,11 @@ def check_codex(adapter: Any, enabled: bool) -> Dict[str, str]:
 
 
 def check_gemini(cfg: Dict[str, Any], base: Path, enabled: bool) -> Dict[str, str]:
-    vcfg = (cfg.get("vendors") or {}).get("gemini") or {}
     has_key = bool(load_secrets(base).get("gemini_api_key"))
-    budget = vcfg.get("daily_budget_usd")
     if not has_key:
         return {"name": "Gemini API", "state": WARN,
                 "detail": "还没有填 API key：军师会显示“未配置”，其余职位照常可用。启动后到设置页自己填"}
-    detail = "API key 已配置；每日预算 $%s；请求不留存" % budget
+    detail = "API key 已配置；请求不留存"
     if not enabled:
         detail += "；已在设置里断开连接"
     return {"name": "Gemini API", "state": OK, "detail": detail}

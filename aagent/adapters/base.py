@@ -62,7 +62,7 @@ class RunSpec:
     """一次运行需要的全部信息。存进账本，崩溃后可以据此重新启动。"""
 
     FIELDS = ("run_id", "kind", "mode", "vendor", "model", "effort", "access", "cwd", "prompt",
-              "system", "schema", "session", "resume", "add_dirs", "allow_commands", "timeout_s",
+              "system", "schema", "session", "resume", "add_dirs", "allow_commands",
               "env", "task_id", "dispatch_id", "role_id", "role_name", "max_turns", "files_inline")
 
     def __init__(self, **kw: Any):
@@ -81,7 +81,6 @@ class RunSpec:
         self.resume: bool = bool(kw.get("resume", False))
         self.add_dirs: List[str] = list(kw.get("add_dirs") or [])
         self.allow_commands: List[str] = list(kw.get("allow_commands") or [])
-        self.timeout_s: int = int(kw.get("timeout_s") or 600)
         self.env: Dict[str, str] = dict(kw.get("env") or {})
         self.task_id: str = kw.get("task_id", "")
         self.dispatch_id: str = kw.get("dispatch_id", "")

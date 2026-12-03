@@ -31,7 +31,7 @@ export function mountInbox(root, app) {
     if (!items.length) {
       list.append(h("div", { class: "empty" },
         h("h2", { text: "没有要你决定的事" }),
-        h("p", { text: "这里只放需要人拍板的东西：方案、被拦下的命令、审查两轮没过、超限、合并主干。其余的总调度自己推进。" })));
+        h("p", { text: "这里只放需要人拍板的东西：方案、被拦下的命令、审查轮次用完仍没过、超限、合并主干。其余的总调度自己推进。" })));
       return;
     }
     for (const decision of items) {

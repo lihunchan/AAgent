@@ -336,7 +336,24 @@ class SpawnClaimTest(unittest.TestCase):
         self.k._spawn_runs()
         self.assertEqual(len(self.submitted), 2)
 
-    def test_disabled_and_over_budget_after_queueing(self):
+    def test_global_guards_count_claimed_runs_and_writers(self):
+        """每家不再单独设上限，全局护栏要自己卡住：已认领未起来的算数，返工的可写运行也受每任务上限约束。"""
+        from aagent.adapters.base import RunSpec
+        with self.k.store.tx() as tx:
+            tx.x("UPDATE runs SET state='finished' WHERE id='r-claim'")
+            for n in range(1, 4):
+                self.k.new_run(tx, RunSpec(run_id="w%d" % n, task_id="T-1", kind="dispatch", mode="build",
+                                           access="write", vendor="mock"), "disp:w%d" % n)
+            for n in range(1, 3):
+                self.k.new_run(tx, RunSpec(run_id="r%d" % n, task_id="T-2", kind="dispatch", mode="review",
+                                           access="readonly", vendor="mock"), "disp:r%d" % n)
+        self.k._spawn_runs()
+        self.assertEqual(len(self.submitted), 3, "全局最多三个派活")
+        self.assertEqual(sum(1 for rid in self.submitted if rid.startswith("w")), 2, "同一任务最多两个可写")
+        self.k._spawn_runs()
+        self.assertEqual(len(self.submitted), 3, "认领了还没起来的也占名额")
+
+    def test_disabled_after_queueing(self):
         from aagent.adapters.base import RunSpec
         with self.k.store.tx() as tx:
             tx.x("UPDATE runs SET vendor='gemini' WHERE id='r-claim'")
@@ -346,21 +363,15 @@ class SpawnClaimTest(unittest.TestCase):
         self.assertEqual(self.pid()["state"], "finished")
         self.k.set_vendor_enabled("gemini", True)
         with self.k.store.tx() as tx:
-            self.k.new_run(tx, RunSpec(run_id="over", task_id="T-1", kind="host", vendor="gemini"), "host:T-1")
+            self.k.new_run(tx, RunSpec(run_id="again", task_id="T-1", kind="host", vendor="gemini"), "host:T-1")
             tx.x("INSERT INTO usage(ts, task_id, run_id, vendor, model, cost_usd)"
                  " VALUES(?, 'T-1', 'previous', 'gemini', 'm', 2.5)", (tx.now(),))
-        self.k._spawn_runs()
-        self.assertEqual(self.k.store.val("SELECT failure FROM runs WHERE id='over'"), "unavailable")
-        self.assertEqual(self.k.vendor_state("gemini")["state"], "cooling")
-        self.assertEqual(self.submitted, [])
-        self.k.update_settings({"vendors": {"gemini": {"daily_budget_usd": 3}}})
-        with self.k.store.tx() as tx:
-            self.k.new_run(tx, RunSpec(run_id="raised", task_id="T-1", kind="host", vendor="gemini"), "host:T-1")
-        self.k._spawn_runs()
-        self.assertEqual(self.submitted, ["raised"])
+        self.k._spawn_runs()                   # 没有每日预算：花了多少都不拦启动
+        self.assertEqual(self.k.vendor_state("gemini")["state"], "ok")
+        self.assertEqual(self.submitted, ["again"])
         self.k.set_vendor_enabled("gemini", False)
-        self.k._launch(self.k.store.one("SELECT * FROM runs WHERE id='raised'"))
-        self.assertEqual(self.k.store.val("SELECT failure FROM runs WHERE id='raised'"), "unavailable")
+        self.k._launch(self.k.store.one("SELECT * FROM runs WHERE id='again'"))
+        self.assertEqual(self.k.store.val("SELECT failure FROM runs WHERE id='again'"), "unavailable")
 
     def test_inplace_host_and_worker_share_write_slot(self):
         from aagent.adapters.base import RunSpec
@@ -591,17 +602,18 @@ class EmptyReceiptTest(ManualHostCase):
         self.assertEqual(self.k.store.val("SELECT COUNT(*) FROM runs WHERE dispatch_id=? AND failure='empty'", (did,)), 2)
 
 
-class TimeoutTest(ManualHostCase):
+class SilenceTest(ManualHostCase):
+    """运行不设时限：一声不吭的进程靠无输出判定停掉，不理 SIGINT 的会被升级到强制结束。"""
     playbook = {"rules": [QUIET_HOST, {"match": {"mode": "build"}, "steps": [{"ignore_sigint": True}, {"hang": True}]}]}
-    guards = {"timeout_s": {"host": 60, "build": 1, "review": 5, "verify": 5, "propose": 5, "consult": 5},
-              "interrupt_grace_s": 1, "term_grace_s": 1}
+    guards = {"silence_s": 2, "interrupt_grace_s": 1, "term_grace_s": 1}
 
-    def test_hung_process_is_escalated_to_kill_and_marked_timeout(self):
+    def test_silent_process_is_escalated_to_kill_and_marked_timeout(self):
         tid = self.open_task()
         did = "%s.%s" % (tid, self.cmd(tid, "dispatch", role="后端工程师", mode="build", order=order())["data"]["dispatch"])
         d = self.wait_dispatch(did, "timeout", timeout=30)
         run = self.k.store.one("SELECT * FROM runs WHERE dispatch_id=?", (did,))
-        self.assertEqual((run["failure"], run["stop_reason"]), ("timeout", "timeout"))
+        self.assertEqual((run["failure"], run["stop_reason"]), ("timeout", "silence"))
+        self.assertEqual(run["deadline"], 0, "运行不该再有截止时间")
         self.assertGreaterEqual(run["stop_stage"], 2, "无视 SIGINT 的进程应该被升级处理")
         pid = json.loads((Path(run["dir"]) / "pid.json").read_text())["child_pid"]
         wait_until(lambda: not _alive(pid), 10, "子进程被结束")
@@ -654,6 +666,21 @@ class AutoTurnLimitTest(KernelCase):
         self.assertEqual(self.task(tid)["host_turns"], turns)
         self.k.resolve_decision(decision["id"], {"answer": "stop"})
         self.assertEqual(self.task(tid)["state"], "closed")
+
+
+class LoweredAutoTurnLimitTest(ManualHostCase):
+    def test_lowering_the_limit_between_turns_stops_the_next_automatic_turn(self):
+        tid = self.open_task()
+        with self.k.store.tx() as tx:
+            tx.x("UPDATE tasks SET auto_turns=3 WHERE id=?", (tid,))
+        self.k.update_settings({"guards": {"max_auto_turns": 2}})
+        turns = self.task(tid)["host_turns"]
+        with self.k.store.tx() as tx:
+            machine.inbox_put(tx, tid, "system", "[系统] 有一条新通知")
+        self.k.kick()
+        self.wait_decision(tid, "limit")
+        self.assertEqual(self.task(tid)["host_turns"], turns, "调低上限后不该再自动开一回合")
+        self.assertEqual(self.cmd(tid, "status")["data"]["left"]["auto_turns"], 0)
 
 
 class TripwireTest(KernelCase):

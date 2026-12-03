@@ -21,8 +21,8 @@ from typing import Any, Callable, Dict, List, Optional
 from . import dispatcher, host, machine, roles as roles_mod, worktrees
 from .adapters import make_adapters
 from .adapters.base import CliAdapter, FAILURE_LABEL, RunResult, clean_env
-from .config import (VENDOR_LABELS, ensure_home, load_config, project_config, repo_config, sanitize_project_config,
-                     save_secret, save_user_config)
+from .config import (VENDOR_LABELS, ensure_home, load_config, project_config, repo_config, sanitize_guards,
+                     sanitize_project_config, save_guards, save_secret, save_user_config)
 from .machine import Refused
 from .mailbox import Mailbox
 from .procs import Supervisor, apply_stop_reason
@@ -141,8 +141,8 @@ class Kernel:
             for run_id, started in half:
                 if started:
                     tx.x("UPDATE runs SET state='running', dir=?, started_at=COALESCE(started_at, ?),"
-                         " deadline=?, last_output=? WHERE id=? AND state='starting'",
-                         (str(self.home / "runs" / run_id), tx.now(), tx.now() + 600, tx.now(), run_id))
+                         " last_output=? WHERE id=? AND state='starting'",
+                         (str(self.home / "runs" / run_id), tx.now(), tx.now(), run_id))
                 else:
                     tx.x("UPDATE runs SET pid=0 WHERE id=? AND state='starting'", (run_id,))
             # 已经了结的任务名下不该还有没处理的待拍板（旧账本里可能留着）
@@ -331,8 +331,6 @@ class Kernel:
             cool = self.store.one("SELECT until, reason FROM cooldowns WHERE vendor=?", (vendor,))
             if cool is not None and cool["until"] > self.now():
                 state.update({"state": "cooling", "detail": cool["reason"], "until": cool["until"]})
-            else:
-                state.update(self._over_budget(vendor, vcfg) or {})
             return state
         if self.adapters.get(vendor) is None:
             return {"vendor": vendor, "label": label, "state": "missing", "detail": "没有适配器", "until": 0}
@@ -342,10 +340,6 @@ class Kernel:
             cool = self.store.one("SELECT until, reason FROM cooldowns WHERE vendor=?", (vendor,))
             if cool is not None and cool["until"] > self.now():
                 status.update({"state": "cooling", "detail": cool["reason"], "until": cool["until"]})
-        if status.get("state") == "ok":
-            over = self._over_budget(vendor, vcfg)
-            if over:
-                status.update(over)
         return status
 
     def model_choices(self, vendor: str) -> List[Dict[str, Any]]:
@@ -396,20 +390,6 @@ class Kernel:
         except Exception:
             return []
 
-    def _over_budget(self, vendor: str, vcfg: Dict[str, Any], reader: Any = None) -> Optional[Dict[str, Any]]:
-        """按量计费的执行端有每日预算：今天估算的花费到了上限就停，明天零点自动恢复。"""
-        budget = vcfg.get("daily_budget_usd")
-        if budget is None:
-            return None
-        local = time.localtime(self.now())
-        day_start = time.mktime((local.tm_year, local.tm_mon, local.tm_mday, 0, 0, 0, 0, 0, -1))
-        spent = float((reader or self.store).val("SELECT SUM(cost_usd) FROM usage WHERE vendor=? AND ts>=?",
-                                                 (vendor, day_start), 0.0) or 0.0)
-        if spent < float(budget):
-            return None
-        return {"state": "cooling", "until": day_start + 86400, "budget": True,
-                "detail": "今天的预算用完了（约 $%.2f / $%.2f），明天自动恢复；也可以到设置页调高" % (spent, float(budget))}
-
     def vendor_ok(self, vendor: str) -> bool:
         return self.vendor_state(vendor).get("state") == "ok"
 
@@ -447,32 +427,37 @@ class Kernel:
         rows = self.store.q("SELECT * FROM runs WHERE state='starting' AND pid=0 ORDER BY created_at")
         if not rows:
             return
-        live = self.store.q("SELECT vendor, kind FROM runs WHERE state='running'")
-        per_vendor: Dict[str, int] = {}
-        for row in live:
-            per_vendor[row["vendor"]] = per_vendor.get(row["vendor"], 0) + 1
+        # 已认领（pid=-1）还没起来的也占名额；返工的运行不经过派活的容量检查，在这里一并按全局护栏卡住。
+        live = self.store.q("SELECT kind, access, task_id FROM runs"
+                            " WHERE state='running' OR (state='starting' AND pid=-1)")
         dispatch_live = sum(1 for row in live if row["kind"] != "host")
+        guards = dict(self.guards)      # 设置页可能正在改，这一轮统一按同一份算
+        writers: Dict[str, int] = {}
+        for row in live:
+            if row["kind"] != "host" and row["access"] == "write":
+                writers[row["task_id"]] = writers.get(row["task_id"], 0) + 1
         now = self.now()
         for run in rows:
             run_id, vendor = run["id"], run["vendor"]
             if self._return_unavailable(run, 0) or self._write_slot_busy(self.store, run_id):
                 continue
-            vmax = int(((self.cfg.get("vendors") or {}).get(vendor) or {}).get("max_parallel", 2))
-            if per_vendor.get(vendor, 0) >= vmax:
+            if run["kind"] != "host" and dispatch_live >= int(guards["max_parallel"]):
                 continue
-            if run["kind"] != "host" and dispatch_live >= int(self.guards["max_parallel"]):
+            writes = run["kind"] != "host" and run["access"] == "write"
+            if writes and writers.get(run["task_id"], 0) >= int(guards["max_parallel_writers"]):
                 continue
             cool = self.store.one("SELECT until, last_spawn FROM cooldowns WHERE vendor=?", (vendor,))
             if cool is not None:
                 if cool["until"] > now:
                     continue
-                if now - (cool["last_spawn"] or 0) < float(self.guards["spawn_gap_s"]) and vendor != "mock":
+                if now - (cool["last_spawn"] or 0) < float(guards["spawn_gap_s"]) and vendor != "mock":
                     continue
             if not self._claim_run(run_id, vendor, now):
                 continue
-            per_vendor[vendor] = per_vendor.get(vendor, 0) + 1
             if run["kind"] != "host":
                 dispatch_live += 1
+            if writes:
+                writers[run["task_id"]] = writers.get(run["task_id"], 0) + 1
             self.pool.submit(self._launch, run)
 
     def _write_slot_busy(self, db: Any, run_id: str, reserve: bool = False) -> bool:
@@ -500,8 +485,7 @@ class Kernel:
         vcfg = (self.cfg.get("vendors") or {}).get(vendor) or {}
         if not vcfg.get("enabled", True):
             return "%s 没有连接" % VENDOR_LABELS.get(vendor, vendor)
-        over = self._over_budget(vendor, vcfg, reader=reader)
-        return over["detail"] if over else ""
+        return ""
 
     def _return_unavailable(self, run: Dict[str, Any], expected_pid: int) -> bool:
         """未启动就失去席位。释放运行名额，通知回泵，初次派活重新选席，返工保留原记录。"""
@@ -929,9 +913,17 @@ class Kernel:
 
     def update_settings(self, patch: Dict[str, Any]) -> None:
         clean: Dict[str, Any] = {}
+        guards: Dict[str, int] = {}
+        if "guards" in patch:
+            try:
+                guards = sanitize_guards(patch["guards"], self.guards)
+            except ValueError as exc:
+                raise Refused(str(exc), 2)
         for vcfg in (patch.get("vendors") or {}).values() if isinstance(patch.get("vendors"), dict) else ():
             if isinstance(vcfg, dict) and "bin" in vcfg:
                 clean_bin(vcfg["bin"])          # 先把形状不对的挡掉，免得改了一半
+        if guards:
+            self._apply_guards(guards)
         if isinstance(patch.get("vendors"), dict):
             clean["vendors"] = {}
             for vendor, vcfg in patch["vendors"].items():
@@ -939,10 +931,6 @@ class Kernel:
                     item = {}
                     if "bin" in vcfg and vendor in ("claude", "codex"):
                         item["bin"] = clean_bin(vcfg["bin"])
-                    if "daily_budget_usd" in vcfg and vendor == "gemini":
-                        item["daily_budget_usd"] = max(0.0, float(vcfg["daily_budget_usd"]))
-                    if "max_parallel" in vcfg:
-                        item["max_parallel"] = max(1, min(4, int(vcfg["max_parallel"])))
                     if item:
                         clean["vendors"][vendor] = item
         if clean:
@@ -956,6 +944,20 @@ class Kernel:
             self._roles_cache.clear()
             with self.store.tx() as tx:
                 tx.emit("vendor.updated", payload={"vendor": "*"})
+
+    def _apply_guards(self, guards: Dict[str, int]) -> None:
+        """写进 config.json，并就地改内核和看门狗共用的那份护栏，不用重启。"""
+        with self._config_lock:
+            # 拿到锁之后再按最新值核一遍，两个页面同时保存也不会出现可写数大于总数
+            try:
+                sanitize_guards(guards, self.guards)
+                save_guards(guards, self.home)
+            except ValueError as exc:
+                raise Refused(str(exc), 2)
+            self.guards.update(guards)     # 一次 update 换掉；读的一方先 dict() 拷一份，不会看到新旧混用
+        with self.store.tx() as tx:
+            tx.emit("settings.updated", payload={"guards": sorted(guards)})
+        self.kick()
 
     def set_gemini_key(self, value: str) -> None:
         save_secret("gemini_api_key", (value or "").strip(), self.home)

@@ -3,28 +3,53 @@
 import { h, fill, pill, fmtTime, fmtNum, toast, VENDOR_TONE, VENDOR_WORD } from "./dom.js";
 import * as api from "./api.js";
 
-const GUARD_LABEL = [
-  ["max_review_rounds", "审查轮次上限", (v) => `${v} 轮，过不去交给你`],
-  ["max_rework", "单个派活返工上限", (v) => `${v} 次`],
-  ["max_dispatches_per_task", "每个任务派活上限", (v) => `${v} 次`],
-  ["max_auto_turns", "总调度连续自动回合", (v) => `${v} 回合后停下问你`],
-  ["max_parallel", "同时运行的派活", (v, g) => `${v} 个，其中可写 ${g.max_parallel_writers} 个`],
-  ["small_task_max_lines", "小活体量绊线", (v, g) => `超过 ${v} 行或 ${g.small_task_max_files} 个文件`],
-  ["breaker_repeat", "无进展熔断", (v) => `同一种失败出现 ${v} 次即停`],
-  ["silence_s", "无输出判定卡住", (v) => `${Math.round(v / 60)} 分钟`],
-  ["vendor_fail_streak", "执行端连续失败", (v, g) => `${v} 次后暂停 ${Math.round(g.vendor_pause_s / 60)} 分钟`],
+// 护栏：每行一到两个数字框。part = [键, 前缀, 单位]，带 60 的按分钟显示、按秒存。
+const GUARD_ROWS = [
+  { label: "审查轮次上限", parts: [["max_review_rounds", "", "轮，过不去交给你"]] },
+  { label: "单个派活返工上限", parts: [["max_rework", "", "次"]],
+    hint: "同一件活最多做“上限 + 1”遍；0 表示不返工。同一个问题连续出现两次会提前停，不等次数用完。" },
+  { label: "每个任务派活上限", parts: [["max_dispatches_per_task", "", "次"]] },
+  { label: "总调度连续自动回合", parts: [["max_auto_turns", "", "回合后停下问你"]] },
+  { label: "同时运行的派活", parts: [["max_parallel", "全局", "个，"], ["max_parallel_writers", "每个任务里可写最多", "个"]] },
+  { label: "小活体量绊线", parts: [["small_task_max_lines", "超过", "行"], ["small_task_max_files", "或", "个文件"]] },
+  { label: "无输出判定卡住", parts: [["silence_s", "", "分钟", 60]],
+    hint: "对 Claude Code、Codex 这类命令行执行端生效。Gemini 是直接发请求，150 秒收不到任何数据就当断线。" },
+  { label: "执行端连续失败", parts: [["vendor_fail_streak", "", "次后"], ["vendor_pause_s", "暂停", "分钟", 60]] },
 ];
-const TIMEOUT_LABEL = { host: "总调度回合", build: "执行", review: "审查", verify: "核查", propose: "独立出方案", consult: "顾问" };
+const GUARD_ADVANCED = [
+  { label: "启动间隔", parts: [["spawn_gap_s", "", "秒"]], hint: "同一家执行端两次启动之间至少隔多久" },
+  { label: "打断后等待", parts: [["interrupt_grace_s", "", "秒"]], hint: "停一个运行时先打断它，等这么久还没停就发终止信号" },
+  { label: "强制结束前等待", parts: [["term_grace_s", "", "秒"]], hint: "发终止信号后等这么久还没退出，就强制结束" },
+  { label: "限流默认冷却", parts: [["rate_limit_cooldown_s", "", "分钟", 60]], hint: "撞到限流、对方又没说什么时候恢复时，冷却这么久" },
+  { label: "成组派活最长等", parts: [["group_hold_s", "", "分钟", 60]], hint: "同一组派活等全部结束再一起通知总调度，最长等这么久；0 表示不等" },
+  { label: "收件合并窗口", parts: [["inbox_debounce_s", "", "秒"]], hint: "系统消息在这段时间里攒成一批再叫醒总调度；你发的消息不等" },
+  { label: "总调度连续失败", parts: [["host_delivery_attempts", "", "次后交给你"]] },
+  { label: "派活后原地等待上限", parts: [["wait_cap_s", "", "秒"]], hint: "总调度派活后原地等回执最多这么久。它的 Bash 工具默认 2 分钟超时，所以最多 110 秒" },
+];
+// 一行里有两个数的，提示填错时要说清是哪一个
+const PART_NAME = {
+  max_parallel: "同时运行的派活总数", max_parallel_writers: "每个任务里可写的派活数",
+  small_task_max_lines: "小活体量绊线的行数", small_task_max_files: "小活体量绊线的文件数",
+  vendor_fail_streak: "执行端连续失败的次数", vendor_pause_s: "执行端暂停的时长",
+};
+const GUARD_NAME = Object.fromEntries([...GUARD_ROWS, ...GUARD_ADVANCED].flatMap((row) =>
+  row.parts.map(([key]) => [key, PART_NAME[key] || row.label])));
+const unitWord = (unit) => (unit.match(/^(回合|个文件|分钟|轮|次|个|行|秒)/) || [""])[0];
+const shown = (value, scale) => String(scale ? Math.round((value / scale) * 100) / 100 : value);
 
 const lines = (text) => String(text || "").split("\n").map((s) => s.trim()).filter(Boolean);
 
 export function mountSettings(root, app) {
-  const st = { data: null, dead: false, timer: null, dirty: false, revision: 0 };
+  const st = { data: null, dead: false, timer: null, dirty: false, revision: 0, guardsOpen: false, guardsDirty: false, guardEl: null };
   const toggling = new Set(), uncertain = new Set(), logins = new Map(), reads = new Map();
   const page = h("div", { class: "page" });
   root.append(page);
   page.addEventListener("input", (event) => {
     if (event.target.matches('[role="switch"]')) return;
+    if (event.target.closest(".guard-card")) {
+      st.guardsDirty = true;
+      return;
+    }
     st.dirty = true;
     const details = event.target.closest("details");
     if (details) details.dataset.edited = "yes";
@@ -62,7 +87,7 @@ export function mountSettings(root, app) {
     hint ? h("span", { class: "faint small", text: hint }) : null);
 
   // ---------------------------------------------------------- 连接
-  // 每家一张卡：开关决定连不连；程序和账号两行是本机检查的结果；高级设置里改程序位置和并发。
+  // 每家一张卡：开关决定连不连；程序和账号两行是本机检查的结果；高级设置里改程序位置。
   const AUTO = "";
   // "2.1.332 (Claude Code)"、"codex-cli 0.171.0" 只留版本号
   const shortVersion = (text) => { const m = String(text || "").match(/\d+\.\d+[\w.-]*/); return m ? m[0] : (text || "版本未知"); };
@@ -79,8 +104,11 @@ export function mountSettings(root, app) {
     if (!old) return;
     const next = connectionCard(connection);
     const details = old.querySelector("details");
-    if (details.dataset.edited) next.querySelector("details").replaceWith(details);
-    else next.querySelector("details").open = details.open;
+    const fresh = next.querySelector("details");
+    if (details && fresh) {
+      if (details.dataset.edited) fresh.replaceWith(details);
+      else fresh.open = details.open;
+    }
     const key = old.querySelector('input[type="password"]');
     if (key && key.value) next.querySelector('input[type="password"]').value = key.value;
     old.replaceWith(next);
@@ -208,7 +236,6 @@ export function mountSettings(root, app) {
 
   function connectionCard(c) {
     const probe = c.probe || {};
-    const cfg = c.config || {};
     const ready = probe.state === "ok";
 
     const unknown = uncertain.has(c.vendor);
@@ -234,7 +261,6 @@ export function mountSettings(root, app) {
         !probe.demo && probe.path && (probe.state === "unauthed" || ready) ? login : null)]);
     } else {
       rows.push(["API key", geminiKey()]);
-      rows.push(["每日预算", h("span", { text: `$${cfg.daily_budget_usd === undefined ? 2 : cfg.daily_budget_usd}，用完当天就停，零点恢复` })]);
     }
 
     let note = null;
@@ -246,27 +272,16 @@ export function mountSettings(root, app) {
       note = h("div", { class: "small faint", text: "已经准备好了，打开开关就能用。" });
     }
 
-    // 高级设置
-    const parallel = h("select", { class: "input", "aria-label": `${c.label} 的同时运行上限` }, [1, 2, 3, 4].map((n) =>
-      h("option", { value: String(n), selected: Number(cfg.max_parallel || 2) === n }, `${n} 个`)));
+    // 高级设置：只有命令行版能改程序位置，其余没有可改的就不显示
     const picker = c.cli && !probe.demo ? binPicker(c) : null;
-    const budget = c.vendor === "gemini" ? h("input", { class: "input", type: "number", min: "0", step: "0.5",
-      value: String(cfg.daily_budget_usd === undefined ? 2 : cfg.daily_budget_usd), "aria-label": "每日预算（美元）" }) : null;
-    const save = () => {
-      const patch = { max_parallel: Number(parallel.value) };
-      if (picker) patch.bin = picker.value();
-      if (budget) patch.daily_budget_usd = Number(budget.value || 0);
-      run(async () => {
-        await api.put("/api/settings", { vendors: { [c.vendor]: patch } });
-        if (picker) await api.post(`/api/vendors/${c.vendor}/refresh`);
-      }, `${c.label} 的设置已保存`);
-    };
-    const advanced = h("details", { class: "conn-more" }, h("summary", { text: "高级设置" }),
+    const save = () => run(async () => {
+      await api.put("/api/settings", { vendors: { [c.vendor]: { bin: picker.value() } } });
+      await api.post(`/api/vendors/${c.vendor}/refresh`);
+    }, `${c.label} 的设置已保存`);
+    const advanced = picker ? h("details", { class: "conn-more" }, h("summary", { text: "高级设置" }),
       h("div", { class: "form-grid top" },
-        picker ? field("程序位置", picker.el, probe.path ? `正在用：${probe.path}` : "自动查找会看 PATH 和桌面端自带的那份") : null,
-        budget ? field("每日预算（美元）", budget, "超了就停并提示") : null,
-        field("同时运行上限", parallel)),
-      h("div", { class: "row" }, h("button", { class: "btn small", type: "button", onclick: save }, "保存")));
+        field("程序位置", picker.el, probe.path ? `正在用：${probe.path}` : "自动查找会看 PATH 和桌面端自带的那份")),
+      h("div", { class: "row" }, h("button", { class: "btn small", type: "button", onclick: save }, "保存"))) : null;
 
     return h("div", { class: "card conn" + (c.enabled ? "" : " off"), "data-vendor": c.vendor },
       h("div", { class: "card-head" },
@@ -279,11 +294,11 @@ export function mountSettings(root, app) {
         h("dl", { class: "kv" }, rows.map(([text, value]) => [h("dt", { text }), h("dd", null, value)])),
         note,
         advanced),
-      c.cli || unknown || (c.state === "cooling" && !c.budget) ? h("div", { class: "card-foot" },
+      c.cli || unknown || c.state === "cooling" ? h("div", { class: "card-foot" },
         (c.cli && !probe.demo) || unknown ? h("button", { class: "btn ghost small", type: "button", title: "重新检测连接状态",
           disabled: toggling.has(c.vendor), onclick: () => readConnection(c.vendor,
             () => api.post(`/api/vendors/${c.vendor}/refresh`)) }, "重新检测") : null,
-        c.state === "cooling" && !c.budget ? h("button", { class: "btn small", type: "button",
+        c.state === "cooling" ? h("button", { class: "btn small", type: "button",
           onclick: () => run(() => api.post(`/api/vendors/${c.vendor}/clear`), `${c.label} 已解除冷却`) }, "解除冷却") : null) : null);
   }
 
@@ -372,10 +387,101 @@ export function mountSettings(root, app) {
           h("div", { class: "row" }, h("button", { class: "btn small", type: "button", onclick: saveProject }, "保存项目配置")))));
   }
 
+  // ---------------------------------------------------------- 护栏
+  // 护栏卡有自己的草稿标记：保存护栏只换这一张卡，别处保存后整页重画时，没保存的护栏草稿原样留着。
+  function guardCard(d) {
+    const limits = d.guard_limits || {};
+    const inputs = {};
+    const box = ([key, prefix, unit, scale]) => {
+      const [low, high] = limits[key] || [0, 0];
+      const range = `${shown(low, scale)}–${shown(high, scale)}`;
+      const original = shown(d.guards[key], scale);
+      const input = h("input", { class: "input num", type: "number", inputmode: scale ? "decimal" : "numeric",
+        min: shown(low, scale), max: shown(high, scale), step: scale ? "any" : "1", value: original,
+        title: `可填 ${range} ${unitWord(unit)}`, "aria-label": `${GUARD_NAME[key]}，可填 ${range} ${unitWord(unit)}` });
+      input.addEventListener("input", () => input.classList.remove("bad"));
+      inputs[key] = { input, scale, unit: unitWord(unit), original };
+      return [prefix ? h("span", { text: prefix }) : null, input, h("span", { text: unit })];
+    };
+    const rows = (list) => h("dl", { class: "kv guards" }, list.map((row) => [
+      h("dt", { text: row.label }),
+      h("dd", null, h("div", { class: "guard-line" }, row.parts.map(box)),
+        row.hint ? h("div", { class: "small faint", text: row.hint }) : null)]));
+
+    // 只交改过的项：别的页面刚保存的值不会被这里的旧值盖回去。先在页面上挡掉填错的，内核那边还会再核一遍
+    const collect = () => {
+      const out = {};
+      for (const [key, { input, scale, unit, original }] of Object.entries(inputs)) {
+        const raw = input.value.trim();
+        if (raw === original) continue;
+        const number = Number(raw);
+        const exact = scale ? number * scale : number;
+        const [low, high] = limits[key];
+        let problem = "";
+        if (!raw || !Number.isFinite(number)) problem = "要填数字";
+        else if (!scale && !Number.isInteger(number)) problem = "要填整数";
+        else if (exact < low || exact > high) problem = `只能填 ${shown(low, scale)} 到 ${shown(high, scale)} ${unit}`;
+        if (problem) {
+          input.classList.add("bad");
+          input.focus();
+          throw new Error(`${GUARD_NAME[key]}${problem}`);
+        }
+        out[key] = Math.round(exact);
+      }
+      const merged = { ...d.guards, ...out };
+      if (("max_parallel" in out || "max_parallel_writers" in out) && merged.max_parallel_writers > merged.max_parallel) {
+        inputs.max_parallel_writers.input.classList.add("bad");
+        throw new Error("每个任务里可写的派活数不能超过同时运行的总数");
+      }
+      return out;
+    };
+    const save = async () => {
+      try {
+        const patch = collect();
+        if (!Object.keys(patch).length) {
+          st.guardsDirty = false;
+          toast("护栏没有改动");
+          return;
+        }
+        const data = await api.put("/api/settings", { guards: patch });
+        if (st.dead) return;
+        st.data.guards = data.guards;
+        st.guardsDirty = false;
+        const fresh = guardCard(st.data);
+        card.replaceWith(fresh);
+        st.guardEl = fresh;
+        toast("护栏已保存，立即生效");
+      } catch (error) {
+        toast(error.message, true);
+      }
+    };
+    const reset = () => {
+      for (const [key, { input, scale }] of Object.entries(inputs)) {
+        input.value = shown(d.guard_defaults[key], scale);
+        input.classList.remove("bad");
+      }
+      st.guardsDirty = true;
+      toast("已填回默认值，点“保存护栏”才生效");
+    };
+
+    const card = h("div", { class: "card guard-card" },
+      h("div", { class: "card-body pad stack" },
+        rows(GUARD_ROWS),
+        h("details", { class: "guard-more", open: st.guardsOpen,
+          ontoggle: (event) => { st.guardsOpen = event.currentTarget.open; } },
+          h("summary", { text: "高级" }), rows(GUARD_ADVANCED)),
+        h("div", { class: "small faint", text: "护栏由内核强制执行，模型改不了。保存后立即生效，不用重启；已经在进行的任务从下一次判断起按新值算。运行不设时限，长时间没有输出才会被当作卡住停掉。" })),
+      h("div", { class: "card-foot" },
+        h("button", { class: "btn small accent", type: "button", onclick: save }, "保存护栏"),
+        h("button", { class: "btn ghost small", type: "button", onclick: reset }, "恢复默认")));
+    return card;
+  }
+
   // ---------------------------------------------------------- 汇总
   function render() {
     const d = st.data;
-    const g = d.guards;
+    const guards = st.guardsDirty && st.guardEl ? st.guardEl : guardCard(d);
+    st.guardEl = guards;
     const usage = Object.values(d.usage || {});
     fill(page, 
       h("div", { class: "page-head" }, h("h1", { text: "设置" }),
@@ -401,12 +507,7 @@ export function mountSettings(root, app) {
         h("div", { class: "small faint note", text: "这是 A-Agent 自己记的账，订阅额度以各家官方页面为准。花费只对按量计费的 Gemini 做估算。" }))),
 
       h("div", { class: "section-title", text: "护栏" }),
-      h("div", { class: "card" }, h("div", { class: "card-body pad" },
-        h("dl", { class: "kv" },
-          GUARD_LABEL.map(([key, text, show]) => [h("dt", { text }), h("dd", { text: show(g[key], g) })]),
-          h("dt", { text: "超时" }),
-          h("dd", { text: Object.entries(g.timeout_s || {}).map(([key, value]) => `${TIMEOUT_LABEL[key] || key} ${Math.round(value / 60)} 分钟`).join("，") })),
-        h("div", { class: "small faint note", text: "护栏由内核强制执行，模型改不了。要调整，编辑数据目录下的 config.json 里的 guards，然后重启。" }))),
+      guards,
 
       h("div", { class: "section-title", text: "数据" }),
       h("div", { class: "card" }, h("div", { class: "card-body pad" },
@@ -427,7 +528,7 @@ export function mountSettings(root, app) {
         }
         return;
       }
-      if (event.type === "vendor.updated" || event.type === "usage.recorded") {
+      if (event.type === "vendor.updated" || event.type === "usage.recorded" || event.type === "settings.updated") {
         clearTimeout(st.timer);
         st.timer = setTimeout(() => load(false), 500);
       }

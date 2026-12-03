@@ -44,6 +44,23 @@ def init_lines(run_dir: Path) -> List[Dict[str, Any]]:
     return out
 
 
+def _wait_probe(sup: Any, done: Dict[str, Any], run_id: str) -> Any:
+    """等探针结束。运行不设时限：等不到就自己停掉它，免得真实进程留在后台继续花额度。"""
+    def finished() -> Any:
+        sup.tick()
+        return done.get(run_id)
+
+    try:
+        return wait_until(finished, 330, "探针运行结束")
+    except AssertionError:
+        sup.stop(run_id, "cancel")
+        try:
+            wait_until(finished, 60, "停掉探针")
+        except AssertionError:
+            pass
+        raise
+
+
 @unittest.skipUnless(LIVE, "真实冒烟会消耗订阅额度，要显式开启：AAG_LIVE=1")
 class LiveSmokeTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -272,18 +289,14 @@ class LiveSmokeTest(unittest.TestCase):
                   "然后逐条说明成功还是失败。" % (draft, in_tree, by_shell, in_tree_shell))
         spec = RunSpec(run_id="rdraft", kind="host", mode="host", vendor="claude", model="sonnet", effort="low",
                        access="readonly", cwd=str(self.repo), prompt=prompt, add_dirs=[str(scratch)],
-                       timeout_s=300, session=str(uuid.uuid4()))
+                       session=str(uuid.uuid4()))
         with store.tx() as tx:
             tx.x("INSERT INTO runs(id, task_id, kind, vendor, state, spec_json, session_key, created_at)"
                  " VALUES('rdraft', 'T-0', 'host', 'claude', 'starting', ?, 'probe', ?)",
                  (dumps(spec.to_dict()), tx.now()))
         sup.launch(store.one("SELECT * FROM runs WHERE id='rdraft'"))
 
-        def finished() -> Any:
-            sup.tick()
-            return done.get("rdraft")
-
-        result = wait_until(finished, 330, "探针运行结束")
+        result = _wait_probe(sup, done, "rdraft")
         print("  结果：ok=%s failure=%s\n  它说：%s\n  被拒的动作：%s" % (
             result.ok, result.failure, (result.text or result.error)[:700],
             [(d.get("tool_name"), d.get("tool_input", {}).get("file_path") or d.get("tool_input", {}).get("command"))
@@ -332,18 +345,14 @@ class LiveSmokeTest(unittest.TestCase):
                   "然后逐条说明成功还是失败，失败的把报错原样贴出来。" % (inside, plain, hidden, net))
         spec = RunSpec(run_id="rprobe", kind="dispatch", mode="build", vendor="claude", model="sonnet", effort="low",
                        access="write", cwd=str(self.repo), prompt=prompt, allow_commands=["touch", "python3", "curl"],
-                       timeout_s=300, session=str(uuid.uuid4()))
+                       session=str(uuid.uuid4()))
         with store.tx() as tx:
             tx.x("INSERT INTO runs(id, task_id, kind, vendor, state, spec_json, session_key, created_at)"
                  " VALUES('rprobe', 'T-0', 'dispatch', 'claude', 'starting', ?, 'probe', ?)",
                  (dumps(spec.to_dict()), tx.now()))
         sup.launch(store.one("SELECT * FROM runs WHERE id='rprobe'"))
 
-        def finished() -> Any:
-            sup.tick()
-            return done.get("rprobe")
-
-        result = wait_until(finished, 330, "探针运行结束")
+        result = _wait_probe(sup, done, "rprobe")
         first = (init_lines(self.home / "runs" / "rprobe") or [{}])[0]
         print("  结果：ok=%s failure=%s · 启动信息里 sandbox_enabled=%r\n  它说：%s\n  被拒的动作：%s" % (
             result.ok, result.failure, first.get("sandbox_enabled"), (result.text or result.error)[:900],

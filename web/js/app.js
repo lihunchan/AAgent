@@ -131,9 +131,7 @@ function renderSidebar() {
   fill(sidebar, 
     h("div", { class: "brand" },
       h("img", { src: "/icon.svg", alt: "" }),
-      h("div", { class: "grow" },
-        h("div", { class: "brand-name", text: "A-Agent" }),
-        h("div", { class: "brand-sub", text: "调度台" })),
+      h("div", { class: "grow brand-name", text: "A-Agent" }),
       s.demo ? h("span", { class: "tag", title: "所有职位都由模拟执行端扮演，不会调用任何厂商", text: "演示" }) : null),
     h("a", { class: "btn primary block", href: "#/" }, "新任务"),
     h("nav", { class: "nav", "aria-label": "页面" },
@@ -250,7 +248,7 @@ function mountHome(root) {
       EXAMPLES.map(([tag, text]) => h("button", { class: "example", type: "button", onclick: () => composer.setValue(text) },
         h("span", { class: "tag", text: tag }), " ", text))) : null)));
   if (s.projects.length) composer.focus(); else pathInput.focus();
-  document.title = "A-Agent 调度台";
+  document.title = "A-Agent";
   return { onEvent() {}, onState: syncRoster, destroy() {} };
 }
 

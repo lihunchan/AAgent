@@ -342,7 +342,7 @@ class AbortRunTest(TmpCase):
         sup = Supervisor(store, {"claude": adapter}, self.home, guards, lambda rid, res: done.setdefault(rid, res))
         self.addCleanup(sup.shutdown)
         spec = RunSpec(run_id="rabort", kind="host", mode="host", vendor="claude", model="opus", cwd=str(self.tmp),
-                       prompt="hi", session="cccccccc-0000-0000-0000-000000000000", timeout_s=60,
+                       prompt="hi", session="cccccccc-0000-0000-0000-000000000000",
                        env={"FAKE_KEY_SOURCE": "user", "FAKE_SCENARIO": "hang"})
         with store.tx() as tx:
             tx.x("INSERT INTO runs(id, task_id, kind, vendor, state, spec_json, session_key, created_at)"
@@ -609,7 +609,7 @@ class GeminiTest(TmpCase):
 
     def call(self, **kw: Any) -> Any:
         base = dict(run_id="r", kind="dispatch", mode="propose", vendor="gemini", model="gemini-4-neon",
-                    effort="high", prompt="# 你的原话\n做个导出", system="职位：军师", schema="proposal", timeout_s=30)
+                    effort="high", prompt="# 你的原话\n做个导出", system="职位：军师", schema="proposal")
         base.update(kw)
         return self.adapter.call(RunSpec(**base), self.events.append, lambda: False)
 
@@ -714,7 +714,7 @@ class GeminiTest(TmpCase):
     def test_unreachable(self) -> None:
         save_secret("gemini_api_key", SECRET, self.home)
         adapter = GeminiApiAdapter(self.cfg(gemini={"base_url": "http://127.0.0.1:9"}), self.home)
-        result = adapter.call(RunSpec(run_id="r", vendor="gemini", model="gemini-4-neon", prompt="x", timeout_s=10),
+        result = adapter.call(RunSpec(run_id="r", vendor="gemini", model="gemini-4-neon", prompt="x"),
                               self.events.append, lambda: False)
         self.assertEqual((result.ok, result.failure), (False, "crashed"))
         self.assertIn("连不上", result.error)
@@ -833,34 +833,12 @@ class RealAdaptersChainTest(unittest.TestCase):
                     pass
         self.assertEqual(leaks, [], "密钥只应该在 secrets.json 里")
 
-    def test_budget_stops_gemini_for_the_day(self) -> None:
-        self.assertEqual(self.k.vendor_state("gemini")["state"], "ok")
+    def test_spending_does_not_stop_gemini(self) -> None:
         with self.k.store.tx() as tx:
-            tx.x("INSERT INTO usage(ts, task_id, run_id, vendor, model, cost_usd) VALUES(?, 'T-0', 'r0', 'gemini', 'm', 2.5)",
+            tx.x("INSERT INTO usage(ts, task_id, run_id, vendor, model, cost_usd) VALUES(?, 'T-0', 'r0', 'gemini', 'm', 250)",
                  (tx.now(),))
-        state = self.k.vendor_state("gemini")
-        self.assertEqual(state["state"], "cooling")
-        self.assertIn("预算", state["detail"])
-        self.assertGreater(state["until"], self.k.now())
-        self.assertFalse(self.k.vendor_ok("gemini"))
-        roles = self.k.roles()
-        from aagent import roles as roles_mod
-        self.assertIsNone(roles_mod.resolve_seat(roles["ideas"], self.k.cfg, vendor_ok=self.k.vendor_ok),
-                          "军师只有 Gemini 一个席位，预算用完就不可用")
-        self.k.update_settings({"vendors": {"gemini": {"daily_budget_usd": 10}}})
-        self.assertEqual(self.k.vendor_state("gemini")["state"], "ok")
-
-    def test_charged_empty_response_does_not_start_out_of_budget_rework(self):
-        self.k.update_settings({"vendors": {"gemini": {"daily_budget_usd": 0.001}}})
-        self.server.reply = (200, {"status": "completed", "steps": [], "usage": {"total_input_tokens": 2000}}, {})
-        tid = self.k.create_task(self.project["id"], "@军师 想两个名字")["id"]
-        failed = wait_until(lambda: self.k.store.one("SELECT * FROM dispatches WHERE task_id=? AND state='failed'",
-                                                      (tid,)), what="返工因预算耗尽而结束")
-        self.assertEqual(failed["rework"], 1)
-        self.assertEqual(failed["failure"], "unavailable")
-        self.assertEqual(len(self.server.requests), 1)
-        self.assertEqual(self.k.store.val("SELECT COUNT(*) FROM runs WHERE state IN ('starting','running')"), 0)
-        self.assertEqual(self.k.store.val("SELECT COUNT(*) FROM usage WHERE vendor='gemini'"), 1)
+        self.assertEqual(self.k.vendor_state("gemini")["state"], "ok", "没有每日预算，花费只记账不拦人")
+        self.assertTrue(self.k.vendor_ok("gemini"))
 
 
 # ====================================================================== 连接：自动查找、登录状态、终端登录

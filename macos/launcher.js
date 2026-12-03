@@ -68,7 +68,7 @@ function run() {
         start();
     } catch (error) {
         const alert = $.NSAlert.new;
-        alert.messageText = "A-Agent 无法打开调度台";
+        alert.messageText = "无法打开 A-Agent";
         const reason = String(error.message || error);
         $.NSFileHandle.fileHandleWithStandardError.writeData($(reason + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
         alert.informativeText = reason;

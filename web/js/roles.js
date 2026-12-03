@@ -55,7 +55,6 @@ export function mountRoles(root, app) {
         h("h1", { text: "职位" }),
         h("span", { class: "sub grow", text: "给人看的地图：谁管什么、能不能改文件、背后是哪个模型。" }),
         h("button", { class: "btn", type: "button", onclick: () => openEditor(null) }, "新建职位")),
-      on.length > 5 ? h("div", { class: "banner info", text: `现在启用了 ${on.length} 个职位。超过 5 个，人就很难记住谁管什么；想扩展能力，优先换协作方式而不是加职位。` }) : null,
       h("div", { class: "badge-grid" }, on.map(badge)),
       off.length ? [h("div", { class: "section-title", text: "未启用的模板" }), h("div", { class: "badge-grid" }, off.map(badge))] : null);
   }
@@ -200,7 +199,7 @@ export function mountRoles(root, app) {
         h("span", { class: "faint small", text: "只读职位不能勾执行。方式决定它拿到什么上下文，比职位名更重要。" })),
       base.host ? null : field("默认方式", defaultMode, "直接 @ 它而不选方式时用这个"),
       h("div", { class: "field" }, h("span", { text: "席位" }), seats.el,
-        h("span", { class: "faint small", text: "按顺序用第一个可用的：前一个断开、冷却或预算用完，就换下一个。"
+        h("span", { class: "faint small", text: "按顺序用第一个可用的：前一个断开或冷却，就换下一个。"
           + (base.modes.includes("review") ? "审查时挑和写代码的不是同一家的那个。" : "") })),
       sections.map(([key, hint, area]) => field(key, area, hint)),
       h("div", { class: "row" }, saveButton,

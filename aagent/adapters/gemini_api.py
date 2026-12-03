@@ -4,7 +4,7 @@
 - 在服务进程里用线程直接发请求，不经过包装进程。服务重启会中断这次调用；它没有副作用，重试即可。
 - 请求一律带 store:false，不让服务端留存。
 - 密钥只从本机的 secrets.json 读，只放进请求头；不进参数、不进日志、不进账本。
-- 按量计费：用量按本地价格表估算花费，每日预算由内核把关。
+- 按量计费：用量按本地价格表估算花费，只记账不拦截；要封顶，在 AI Studio 设消费上限。
 """
 import json
 import math
@@ -24,7 +24,7 @@ API_REVISION = "2026-05-20"
 DEFAULT_BASE = "https://generativelanguage.googleapis.com"
 MAX_OUTPUT_TOKENS = 16000
 THINKING_LEVELS = ("low", "medium", "high")
-READ_TIMEOUT_S = 150
+READ_TIMEOUT_S = 150   # 网络层的读超时：连接上这么久一个字节都没有就当断线。运行本身不设时限
 
 
 def retry_seconds(headers: Any, body: Any) -> float:
@@ -114,9 +114,8 @@ class GeminiApiAdapter(Adapter):
             "Content-Type": "application/json", "x-goog-api-key": key, "Api-Revision": API_REVISION,
         })
         emit(ev("notice", text="已发给 %s，等它回话" % spec.model))
-        timeout = max(10, min(READ_TIMEOUT_S, int(spec.timeout_s or READ_TIMEOUT_S)))
         try:
-            with urllib.request.urlopen(request, timeout=timeout, context=self._tls()) as response:
+            with urllib.request.urlopen(request, timeout=READ_TIMEOUT_S, context=self._tls()) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             return self._http_error(exc)

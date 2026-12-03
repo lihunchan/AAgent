@@ -93,7 +93,6 @@ class Supervisor:
         run_dir = self.run_dir(run_id)
         run_dir.mkdir(parents=True, exist_ok=True)
         now = self.store.clock()
-        deadline = now + spec.timeout_s
 
         if adapter.in_process:
             cancel = threading.Event()
@@ -101,9 +100,9 @@ class Supervisor:
                 self._inproc_cancel[run_id] = cancel
             with self.store.tx() as tx:
                 changed = tx.x(
-                    "UPDATE runs SET state='running', started_at=?, deadline=?, last_output=?, dir=?"
+                    "UPDATE runs SET state='running', started_at=?, last_output=?, dir=?"
                     " WHERE id=? AND state='starting'",
-                    (now, deadline, now, str(run_dir), run_id)).rowcount
+                    (now, now, str(run_dir), run_id)).rowcount
                 if changed:
                     tx.emit("run.started", run["task_id"], run["dispatch_id"], run_id,
                             payload={"vendor": spec.vendor, "kind": spec.kind})
@@ -146,9 +145,9 @@ class Supervisor:
         with self.store.tx() as tx:
             changed = tx.x(
                 "UPDATE runs SET state='running', dir=?, argv_json=?,"
-                " cli_version=?, started_at=?, deadline=?, last_output=? WHERE id=? AND state='starting'",
+                " cli_version=?, started_at=?, last_output=? WHERE id=? AND state='starting'",
                 (str(run_dir), dumps(_redact_argv(launch.argv)),
-                 launch.cli_version, now, deadline, now, run_id)).rowcount
+                 launch.cli_version, now, now, run_id)).rowcount
             if changed:
                 tx.emit("run.started", run["task_id"], run["dispatch_id"], run_id,
                         payload={"vendor": spec.vendor, "kind": spec.kind})
@@ -348,19 +347,17 @@ class Supervisor:
             pass
 
     def tick(self) -> None:
-        """由对账循环定期调用：看门狗、中断升级、回收包装进程。"""
+        """由对账循环定期调用：看门狗、中断升级、回收包装进程。运行不设时限，只看是不是长时间没有输出。"""
         now = self.store.clock()
-        runs = self.store.q("SELECT id, deadline, last_output, stop_stage, stop_at, vendor FROM runs"
+        runs = self.store.q("SELECT id, last_output, stop_stage, stop_at, vendor FROM runs"
                             " WHERE state='running'")
         for run in runs:
             run_id = run["id"]
             stage = int(run["stop_stage"] or 0)
             if stage == 0:
                 adapter = self.adapters.get(run["vendor"])
-                if run["deadline"] and now > run["deadline"]:
-                    self.stop(run_id, "timeout")
-                elif (adapter is not None and not adapter.in_process and run["last_output"]
-                      and now - run["last_output"] > self.guards["silence_s"]):
+                if (adapter is not None and not adapter.in_process and run["last_output"]
+                        and now - run["last_output"] > self.guards["silence_s"]):
                     self.stop(run_id, "silence")
             elif stage == 1 and now - run["stop_at"] > self.guards["interrupt_grace_s"]:
                 self._bump_stage(run_id, 2)

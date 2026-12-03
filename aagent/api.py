@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__, dispatcher, machine, roles as roles_mod
 from .adapters.base import FAILURE_LABEL
-from .config import VENDOR_LABELS, load_secrets
+from .config import DEFAULT_GUARDS, GUARD_LIMITS, VENDOR_LABELS, load_secrets
 from .machine import Refused, short_id
 from .schemas import MODE_LABEL
 from .store import loads
@@ -159,7 +159,6 @@ class Api:
         state = self.k.vendor_state(vendor)
         vcfg = self.k.cfg["vendors"][vendor]
         state["enabled"] = bool(vcfg.get("enabled", True))
-        state["max_parallel"] = vcfg.get("max_parallel", 2)
         return state
 
     def _project(self, row: Dict[str, Any], detail: bool = False) -> Dict[str, Any]:
@@ -502,7 +501,7 @@ class Api:
         item["probe"] = k.vendor_probe(vendor)
         item["cli"] = vendor in ("claude", "codex")
         item["installs"] = k.vendor_installs(vendor) if item["cli"] else []
-        item["config"] = {key: vcfg[key] for key in ("bin", "max_parallel", "daily_budget_usd") if key in vcfg}
+        item["config"] = {key: vcfg[key] for key in ("bin",) if key in vcfg}
         return item
 
     def connections(self) -> List[Dict[str, Any]]:
@@ -513,13 +512,14 @@ class Api:
         return {
             "vendors": self.vendors(),
             "connections": self.connections(),
-            "vendor_cfg": {v: {key: cfg.get(key) for key in ("enabled", "bin", "max_parallel", "daily_budget_usd")
-                               if key in cfg}
+            "vendor_cfg": {v: {key: cfg.get(key) for key in ("enabled", "bin") if key in cfg}
                            for v, cfg in k.cfg["vendors"].items() if v != "mock"},
             "gemini_key": bool(load_secrets(k.home).get("gemini_api_key")),
             "projects": [self._project(row, detail=True)
                          for row in k.store.q("SELECT * FROM projects ORDER BY created_at")],
-            "guards": k.guards,
+            "guards": {key: k.guards[key] for key in GUARD_LIMITS},
+            "guard_limits": GUARD_LIMITS,
+            "guard_defaults": {key: DEFAULT_GUARDS[key] for key in GUARD_LIMITS},
             "home": str(k.home),
             "demo": bool(k.cfg.get("demo")),
             "usage": self.usage_today(),

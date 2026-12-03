@@ -170,14 +170,12 @@ def _has_capacity(k: Any, d: Dict[str, Any]) -> bool:
     if not k.vendor_ok(vendor) and d["origin"] == "kernel":
         return True        # 交给 prepare 去如实报告"审查者不可用"
     live = k.store.q("SELECT vendor, mode, task_id FROM dispatches WHERE state IN ('preparing','running','gating')")
-    if len(live) >= int(k.guards["max_parallel"]):
-        return False
-    vmax = int(((k.cfg.get("vendors") or {}).get(vendor) or {}).get("max_parallel", 2))
-    if sum(1 for row in live if row["vendor"] == vendor) >= vmax:
+    guards = dict(k.guards)      # 设置页可能正在改，两个上限按同一份算
+    if len(live) >= int(guards["max_parallel"]):
         return False
     if d["mode"] == "build":
         writers = sum(1 for row in live if row["mode"] == "build" and row["task_id"] == d["task_id"])
-        if writers >= int(k.guards["max_parallel_writers"]):
+        if writers >= int(guards["max_parallel_writers"]):
             return False
         task = k.store.one("SELECT project_id FROM tasks WHERE id=?", (d["task_id"],))
         project = k.store.one("SELECT is_git FROM projects WHERE id=?", (task["project_id"],))
@@ -316,7 +314,7 @@ def prepare(k: Any, dispatch_id: str) -> None:
         prompt=packet.prompt, system=packet.system, schema=RECEIPT_OF[mode], session=session,
         resume=False, add_dirs=add_dirs,
         allow_commands=list(pcfg.get("allow_commands") or []) if mode == "build" else [],
-        timeout_s=int(k.guards["timeout_s"].get(mode, 600)), task_id=task["id"],
+        task_id=task["id"],
         dispatch_id=dispatch_id, role_id=role.id, role_name=role.name,
         files_inline=adapter.inline_files)
     with k.store.tx() as tx:

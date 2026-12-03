@@ -43,6 +43,13 @@ def pump(k: Any) -> None:
         newest = max(row["created_at"] for row in deliver)
         if not has_human and now - newest < float(k.guards["inbox_debounce_s"]):
             continue        # 等一等，把接连到达的通知合并成一回合
+        auto = int(task["auto_turns"])
+        if not has_human and auto >= int(k.guards["max_auto_turns"]):
+            # 上限在两回合之间被调低了：不再自动开下一回合，交给人
+            with k.store.tx() as tx:
+                machine.open_decision(tx, tid, "limit", "总调度已经连续自动推进了 %d 回合" % auto,
+                                      {"ref": "auto_turns", "turns": auto})
+            continue
         project = k.project(task["project_id"])
         if task["state"] == "working" and not project["is_git"]:
             if not k.inplace_available(k.store, project["id"], tid) or _build_in_progress(k.store, tid):
@@ -161,7 +168,6 @@ def start_turn(k: Any, task_id: str, row_ids: List[int], seat: Dict[str, Any]) -
             effort=seat.get("effort", ""), access="write" if writable else "readonly",
             cwd=task["worktree"], prompt=prompt, system=system, session=session, resume=not fresh,
             add_dirs=[scratch], allow_commands=list(project["config"].get("allow_commands") or []),
-            timeout_s=int(k.guards["timeout_s"]["host"]),
             env={"AAG_DIR": scratch, "AAG_TOKEN": k.task_token(task_id, run_id), "AAG_TASK": task_id},
             task_id=task_id, role_id=role.id, role_name=role.name,
             max_turns=int(k.guards["host_max_turns"]))
@@ -427,10 +433,10 @@ def status_data(k: Any, task_id: str) -> Dict[str, Any]:
             "stale": bool(d["stale"]), "origin": d["origin"], "note": d["note"],
         } for d in rows],
         "left": {
-            "dispatches": int(k.guards["max_dispatches_per_task"]) - used,
+            "dispatches": max(0, int(k.guards["max_dispatches_per_task"]) - used),
             "review_rounds": max(0, int(k.guards["max_review_rounds"]) + int(task["review_extra"])
                                  - int(task["review_round"])),
-            "auto_turns": int(k.guards["max_auto_turns"]) - int(task["auto_turns"]),
+            "auto_turns": max(0, int(k.guards["max_auto_turns"]) - int(task["auto_turns"])),
         },
     }
 

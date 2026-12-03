@@ -5,6 +5,7 @@
 import copy
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,21 +21,12 @@ DEFAULT_GUARDS: Dict[str, Any] = {
     "max_parallel": 3,
     "max_parallel_writers": 2,
     "spawn_gap_s": 2.0,
-    "timeout_s": {
-        "host": 1200,
-        "build": 1800,
-        "review": 600,
-        "verify": 600,
-        "propose": 180,
-        "consult": 180,
-    },
     "silence_s": 300,
     "interrupt_grace_s": 20,
     "term_grace_s": 5,
     "host_max_turns": 60,
     "small_task_max_lines": 150,
     "small_task_max_files": 8,
-    "breaker_repeat": 2,
     "vendor_fail_streak": 3,
     "vendor_pause_s": 600,
     "rate_limit_cooldown_s": 1800,
@@ -44,17 +36,39 @@ DEFAULT_GUARDS: Dict[str, Any] = {
     "wait_cap_s": 100,
 }
 
+# 设置页能改的护栏，以及每一项允许的取值范围（闭区间，单位和 DEFAULT_GUARDS 一致：带 _s 的是秒）。
+GUARD_LIMITS: Dict[str, Tuple[int, int]] = {
+    "max_review_rounds": (1, 5),
+    "max_rework": (0, 5),
+    "max_dispatches_per_task": (1, 50),
+    "max_auto_turns": (1, 30),
+    "max_parallel": (1, 8),
+    "max_parallel_writers": (1, 8),
+    "small_task_max_lines": (20, 2000),
+    "small_task_max_files": (1, 100),
+    "silence_s": (60, 1800),
+    "vendor_fail_streak": (1, 10),
+    "vendor_pause_s": (60, 7200),
+    # 以下在设置页的“高级”里
+    "spawn_gap_s": (0, 30),
+    "interrupt_grace_s": (5, 120),
+    "term_grace_s": (1, 60),
+    "rate_limit_cooldown_s": (60, 14400),
+    "group_hold_s": (0, 3600),
+    "inbox_debounce_s": (0, 30),
+    "host_delivery_attempts": (1, 10),
+    "wait_cap_s": (0, 110),      # 总调度的 Bash 工具默认 2 分钟超时，原地等不能比这更久
+}
+
 DEFAULT_CONFIG: Dict[str, Any] = {
     "port": 4517,
     "vendors": {
         # bin 留空表示自动查找（PATH、桌面端自带的那份）；写绝对路径就只用那一个。
         # sandbox：给它的 Bash 开系统沙箱；require_subscription：发现走的是 API key 就中止
-        "claude": {"enabled": True, "bin": "", "max_parallel": 2, "sandbox": True,
-                   "require_subscription": True},
-        "codex": {"enabled": True, "bin": "", "max_parallel": 2},
-        "gemini": {"enabled": True, "max_parallel": 2, "daily_budget_usd": 2.0,
-                   "base_url": "https://generativelanguage.googleapis.com"},
-        "mock": {"enabled": True, "max_parallel": 3},
+        "claude": {"enabled": True, "bin": "", "sandbox": True, "require_subscription": True},
+        "codex": {"enabled": True, "bin": ""},
+        "gemini": {"enabled": True, "base_url": "https://generativelanguage.googleapis.com"},
+        "mock": {"enabled": True},
     },
     # 每百万 token 的美元价格 [输入, 输出]，只用于估算 Gemini 花费。
     "prices": {
@@ -129,6 +143,49 @@ def save_user_config(patch: Dict[str, Any], base: Optional[Path] = None) -> None
     merged = _merge(current, patch)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def sanitize_guards(patch: Any, current: Dict[str, Any]) -> Dict[str, int]:
+    """把设置页交来的护栏改动整理成整数。不认识的键、不是整数、超出范围都抛 ValueError。"""
+    if not isinstance(patch, dict):
+        raise ValueError("护栏要是一个对象")
+    out: Dict[str, int] = {}
+    for key, value in patch.items():
+        if key not in GUARD_LIMITS:
+            raise ValueError("没有可改的护栏 %s" % key)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or (isinstance(value, float) and not math.isfinite(value)) or value != int(value)):
+            raise ValueError("护栏 %s 要填整数" % key)
+        low, high = GUARD_LIMITS[key]
+        if not low <= int(value) <= high:
+            raise ValueError("护栏 %s 只能填 %d 到 %d" % (key, low, high))
+        out[key] = int(value)
+    merged = dict(current, **out)
+    if int(merged["max_parallel_writers"]) > int(merged["max_parallel"]):
+        raise ValueError("每个任务里可写的派活数不能超过同时运行的总数")
+    return out
+
+
+def save_guards(patch: Dict[str, int], base: Optional[Path] = None) -> None:
+    """把护栏改动合并进 config.json：只存和默认值不同的项，旧版本留下的无用键一并清掉。
+    现有文件读不出来就抛 ValueError，不拿空配置去覆盖它（里面还有执行端等别的设置）。"""
+    base = base or home()
+    path = base / "config.json"
+    current: Any = {}
+    if path.exists():
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            raise ValueError("数据目录里的 config.json 读不出来（%s）。先修好或移走它再保存护栏，免得把里面别的设置覆盖掉" % exc)
+    if not isinstance(current, dict):
+        raise ValueError("数据目录里的 config.json 不是一个 JSON 对象。先修好或移走它再保存护栏")
+    saved = current.get("guards") if isinstance(current.get("guards"), dict) else {}
+    merged = dict(saved, **patch)
+    current["guards"] = {key: value for key, value in merged.items()
+                         if key in DEFAULT_GUARDS and value != DEFAULT_GUARDS[key]}
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(str(tmp), str(path))
 
 

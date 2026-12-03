@@ -6,7 +6,7 @@ from typing import List, Optional
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="A-Agent", description="打开 macOS 调度台")
+    parser = argparse.ArgumentParser(prog="A-Agent", description="打开 A-Agent 桌面版")
     parser.add_argument("--demo", action="store_true", help="使用演示数据和模拟执行端")
     parser.add_argument("--home", help="指定本地数据目录")
     args = parser.parse_args(argv)
@@ -22,7 +22,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         setup_window(url, on_quit=service.close)
     except Exception as exc:
         service.close()
-        print("A-Agent 无法打开调度台：" + str(exc), file=sys.stderr, flush=True)
+        print("无法打开 A-Agent：" + str(exc), file=sys.stderr, flush=True)
         show_error(str(exc))
         return 1
     # 系统在主线程继续处理窗口事件，退出通知负责释放服务。

@@ -191,7 +191,7 @@ def show_error(message: str) -> None:
     c.send(app, "setActivationPolicy:", Integer(0), result=Bool)
     c.send(app, "activateIgnoringOtherApps:", Bool(True), result=None)
     alert = c.send(c.cls("NSAlert"), "new")
-    c.send(alert, "setMessageText:", c.string("A-Agent 无法打开调度台"), result=None)
+    c.send(alert, "setMessageText:", c.string("无法打开 A-Agent"), result=None)
     c.send(alert, "setInformativeText:", c.string(message), result=None)
     c.send(alert, "addButtonWithTitle:", c.string("好"))
     c.send(alert, "runModal", result=Integer)
@@ -216,12 +216,12 @@ def setup_window(url: str, on_quit: Callable[[], None]) -> None:
         window = send(send(c.cls("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:",
                       frame, UInteger(15), UInteger(2), Bool(False))
         if not window:
-            raise RuntimeError("无法创建调度台窗口")
+            raise RuntimeError("无法创建 A-Agent 窗口")
         send(window, "setReleasedWhenClosed:", Bool(False), result=None)
         resources.callback(send, window, "release", result=None)
         delegate = _delegate(c, app, window, (entry.scheme, entry.netloc))
         resources.callback(send, delegate, "autorelease")
-        send(window, "setTitle:", c.string("A-Agent 调度台"), result=None)
+        send(window, "setTitle:", c.string("A-Agent"), result=None)
         send(window, "setMinSize:", Size(450, 380), result=None)
         send(window, "setDelegate:", delegate, result=None)
         resources.callback(send, window, "setDelegate:", None, result=None)

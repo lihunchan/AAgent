@@ -389,11 +389,57 @@ class ApiFlowTest(HttpCase):
                                                     "vendors": {"gemini": {"daily_budget_usd": 5, "max_parallel": 9},
                                                                 "claude": {"bin": "/opt/claude"}}})
         self.assertNotIn("seats", settings, "模型和思考档位写在职位里，设置页不再有席位")
-        self.assertEqual(settings["vendor_cfg"]["gemini"]["daily_budget_usd"], 5.0)
-        self.assertEqual(settings["vendor_cfg"]["gemini"]["max_parallel"], 4)
+        for key in ("daily_budget_usd", "max_parallel"):
+            self.assertNotIn(key, settings["vendor_cfg"]["gemini"], "每日预算和每家的同时运行上限已经去掉")
         self.assertEqual(settings["vendor_cfg"]["claude"]["bin"], "/opt/claude")
         saved = json.loads((self.home / "config.json").read_text(encoding="utf-8"))
         self.assertNotIn("seats", saved)
+        self.assertEqual(saved["vendors"].get("gemini", {}), {})
+
+    def test_guards_are_edited_in_settings_and_take_effect_without_restart(self) -> None:
+        settings = self.get("/api/settings")
+        self.assertEqual(set(settings["guards"]), set(settings["guard_limits"]))
+        for key in ("timeout_s", "breaker_repeat", "host_max_turns"):
+            self.assertNotIn(key, settings["guard_limits"], "超时、熔断次数、单回合步数不在设置页上改")
+        self.assertEqual(settings["guard_limits"]["max_rework"], [0, 5])
+        self.assertEqual(settings["guard_defaults"]["silence_s"], 300)
+
+        # 旧版本留在 config.json 里的超时和熔断键，第一次保存时清掉；手写的其他护栏保留
+        path = self.home / "config.json"
+        old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        old["guards"] = {"timeout_s": {"build": 60}, "breaker_repeat": 3, "max_auto_turns": 5}
+        path.write_text(json.dumps(old), encoding="utf-8")
+
+        before = self.k.store.last_seq()
+        settings = self.send("PUT", "/api/settings", {"guards": {"max_rework": 4, "silence_s": 120}})
+        self.assertEqual((settings["guards"]["max_rework"], settings["guards"]["silence_s"]), (4, 120))
+        self.assertIs(self.k.sup.guards, self.k.guards, "看门狗和内核用同一份护栏")
+        self.assertEqual(self.k.sup.guards["silence_s"], 120)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["guards"],
+                         {"max_auto_turns": 5, "max_rework": 4, "silence_s": 120})
+        self.assertIn("settings.updated", [e["type"] for e in self.k.store.events_after(before, 50)])
+
+        for bad in ({"max_rework": 6}, {"max_rework": -1}, {"max_review_rounds": 1.5}, {"max_review_rounds": True},
+                    {"max_review_rounds": "3"}, {"silence_s": 30}, {"timeout_s": {"build": 60}},
+                    {"host_max_turns": 30}, {"max_parallel_writers": 4}, {"max_parallel": 1},
+                    {"spawn_gap_s": float("inf")}):
+            self.send("PUT", "/api/settings", {"guards": bad}, expect=400)
+        self.send("PUT", "/api/settings", {"guards": [1]}, expect=400)
+        self.assertEqual((self.k.guards["max_rework"], self.k.guards["max_parallel"]), (4, 3), "填错的一项也不存")
+
+        self.send("PUT", "/api/settings", {"guards": {"max_parallel": 2, "max_parallel_writers": 1}})
+        self.assertEqual((self.k.guards["max_parallel"], self.k.guards["max_parallel_writers"]), (2, 1))
+
+        # 改回默认值就从 config.json 里拿掉，以后默认值变了也跟着变
+        self.send("PUT", "/api/settings", {"guards": {"max_rework": 2, "silence_s": 300, "max_auto_turns": 8,
+                                                      "max_parallel": 3, "max_parallel_writers": 2}})
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["guards"], {})
+
+        # config.json 坏了就不保存，免得拿空配置把执行端等其他设置覆盖掉
+        path.write_text('{"vendors": {"claude": {"bin": "/opt/claude"}', encoding="utf-8")
+        self.send("PUT", "/api/settings", {"guards": {"max_rework": 3}}, expect=400)
+        self.assertEqual(path.read_text(encoding="utf-8"), '{"vendors": {"claude": {"bin": "/opt/claude"}')
+        self.assertEqual(self.k.guards["max_rework"], 2)
 
     def test_connections_panel(self) -> None:
         conns = {c["vendor"]: c for c in self.get("/api/settings")["connections"]}

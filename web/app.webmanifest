@@ -1,5 +1,5 @@
 {
-  "name": "A-Agent 调度台",
+  "name": "A-Agent",
   "short_name": "A-Agent",
   "start_url": "/",
   "display": "standalone",
